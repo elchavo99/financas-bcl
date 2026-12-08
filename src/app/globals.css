@@ -38,3 +38,6 @@ th{color:var(--mut);font-weight:600;font-size:13px}
 .fut>div{flex:0 0 130px;scroll-snap-align:start}
 .fut b{display:block;font-size:20px}
 .msg{font-size:14px;color:var(--mut);min-height:1.2em;margin:0}
+.leg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin-top:8px;color:var(--mut)}
+.leg span[style]::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;background:var(--c);vertical-align:-1px}
+label.mut{display:grid;gap:4px}

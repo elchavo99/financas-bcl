@@ -1,0 +1,117 @@
+// Caixa v2: contas, movimentos (extrato) e compromissos com parcelas. Valores em centavos.
+import { mesesEntre, somaMes, type Mes } from "./engine";
+
+export type TipoMov = "gasto" | "renda" | "extra" | "emprestimo" | "pagamento" | "transferencia" | "ajuste";
+export interface Conta { id: string; nome: string; saldo_inicial: number; saldo_desde: string }
+export interface Mov {
+  id: string; tipo: TipoMov; conta_id: string | null; conta_destino_id?: string | null;
+  valor: number; data: string; mes: Mes; grupo_id?: string | null; renda_id?: string | null;
+  parcela_id?: string | null; compromisso_id?: string | null; descricao?: string | null;
+}
+export interface Compromisso { id: string; tipo: "acordo" | "pessoa" | "parcelado" | "fiado" | "emprestimo"; credor: string; descricao?: string | null; grupo_id?: string | null; total: number }
+export interface Parcela { id: string; compromisso_id: string; numero: number; mes: Mes; valor: number }
+export interface GrupoTeto { id: string; teto: number; fixo: boolean; poupanca: boolean }
+
+const ENTRADAS: TipoMov[] = ["renda", "extra", "emprestimo"];
+const SAIDAS: TipoMov[] = ["gasto", "pagamento"];
+
+/** Efeito de um movimento numa conta (+ entra, − sai). */
+export function efeito(m: Mov, contaId: string): number {
+  if (m.tipo === "transferencia") return (m.conta_destino_id === contaId ? m.valor : 0) - (m.conta_id === contaId ? m.valor : 0);
+  if (m.conta_id !== contaId) return 0;
+  if (m.tipo === "ajuste") return m.valor;
+  return ENTRADAS.includes(m.tipo) ? m.valor : -m.valor;
+}
+export function saldoConta(c: Conta, movs: Mov[]): number {
+  return movs.filter(m => m.data >= c.saldo_desde).reduce((a, m) => a + efeito(m, c.id), c.saldo_inicial);
+}
+export const saldoTotal = (cs: Conta[], movs: Mov[]) => cs.reduce((a, c) => a + saldoConta(c, movs), 0);
+
+// ---------- compromissos ----------
+export const pagoParcela = (p: Parcela, movs: Mov[]) =>
+  movs.filter(m => m.tipo === "pagamento" && m.parcela_id === p.id).reduce((a, m) => a + m.valor, 0);
+export const restanteParcela = (p: Parcela, movs: Mov[]) => Math.max(0, p.valor - pagoParcela(p, movs));
+export function restanteCompromisso(c: Compromisso, ps: Parcela[], movs: Mov[]) {
+  return ps.filter(p => p.compromisso_id === c.id).reduce((a, p) => a + restanteParcela(p, movs), 0);
+}
+/** Parcelas divididas em centavos; a última absorve o arredondamento. */
+export function dividir(total: number, n: number): number[] {
+  const base = Math.floor(total / n), out = Array(n).fill(base);
+  out[n - 1] += total - base * n;
+  return out;
+}
+/** Em aberto que vence no mês. No mês atual, as atrasadas também entram. */
+export function aPagarNoMes(ps: Parcela[], movs: Mov[], mes: Mes, mesAtual: Mes): number {
+  return ps.filter(p => (mes === mesAtual ? p.mes <= mes : p.mes === mes)).reduce((a, p) => a + restanteParcela(p, movs), 0);
+}
+
+// ---------- orçamento por competência ----------
+/** Gasto do grupo no mês: gastos à vista do mês + parcelas de compras (parcelado/fiado) que vencem no mês. */
+export function gastoGrupos(mes: Mes, movs: Mov[], comps: Compromisso[], ps: Parcela[]): Record<string, number> {
+  const o: Record<string, number> = {};
+  for (const m of movs) if (m.tipo === "gasto" && m.mes === mes && m.grupo_id) o[m.grupo_id] = (o[m.grupo_id] ?? 0) + m.valor;
+  for (const p of ps) {
+    if (p.mes !== mes) continue;
+    const c = comps.find(x => x.id === p.compromisso_id);
+    if (c?.grupo_id && (c.tipo === "parcelado" || c.tipo === "fiado")) o[c.grupo_id] = (o[c.grupo_id] ?? 0) + p.valor;
+  }
+  return o;
+}
+
+// ---------- fluxo de caixa ----------
+export interface LinhaCaixa {
+  mes: Mes; real: boolean; atual: boolean;
+  entradas: number; saidas: number; saldo: number; acumulado: number; aPagar: number;
+}
+/**
+ * Meses passados e o atual: o que aconteceu (movimentos). Mês atual soma também o que ainda falta
+ * (renda garantida não recebida, o que resta dos tetos, parcelas em aberto). Meses futuros: projeção
+ * "se mantiver o orçamento". `acumulado` = dinheiro em mãos no fim do mês.
+ */
+export function fluxoCaixa(o: {
+  inicio: Mes; fim: Mes; mesAtual: Mes; contas: Conta[]; movs: Mov[];
+  comps: Compromisso[]; ps: Parcela[]; grupos: GrupoTeto[]; rendaGarantida: number;
+}): LinhaCaixa[] {
+  const { movs, comps, ps, grupos, mesAtual } = o;
+  const dentro = (m: Mov) => m.tipo !== "transferencia" && m.tipo !== "ajuste";
+  const ent = (mes: Mes) => movs.filter(m => dentro(m) && m.mes === mes && ENTRADAS.includes(m.tipo)).reduce((a, m) => a + m.valor, 0);
+  const sai = (mes: Mes) => movs.filter(m => dentro(m) && m.mes === mes && SAIDAS.includes(m.tipo)).reduce((a, m) => a + m.valor, 0);
+  const rendaRecebida = (mes: Mes) => movs.filter(m => m.tipo === "renda" && m.mes === mes).reduce((a, m) => a + m.valor, 0);
+  const compraIds = new Set(comps.filter(c => c.tipo === "parcelado" || c.tipo === "fiado").map(c => c.id));
+  // parcelas que não são de compra (acordo, pessoas, empréstimos) saem à parte do orçamento
+  const psDivida = ps.filter(p => !compraIds.has(p.compromisso_id));
+  const restoTetos = (mes: Mes) => {
+    const g = gastoGrupos(mes, movs, comps, ps);
+    return grupos.reduce((a, x) => a + Math.max(0, x.teto - (g[x.id] ?? 0)), 0);
+  };
+  // projeção de um mês futuro: tetos cheios (já incluem parcelas de compras) + dívidas que vencem nele
+  const tetoTotal = grupos.reduce((a, x) => a + x.teto, 0);
+
+  // acumulado no fim de cada mês: parte do saldo de hoje e anda para trás e para frente
+  const hoje = saldoTotal(o.contas, movs);
+  const meses = mesesEntre(o.inicio < mesAtual ? o.inicio : mesAtual, o.fim > mesAtual ? o.fim : mesAtual);
+  const linhas = new Map<Mes, LinhaCaixa>();
+  for (const mes of meses) {
+    const atual = mes === mesAtual, real = mes < mesAtual;
+    let entradas = ent(mes), saidas = sai(mes);
+    if (atual) {
+      entradas += Math.max(0, o.rendaGarantida - rendaRecebida(mes));
+      saidas += restoTetos(mes) + aPagarNoMes(psDivida, movs, mes, mesAtual);
+    } else if (!real) {
+      entradas = o.rendaGarantida;
+      saidas = tetoTotal + aPagarNoMes(psDivida, movs, mes, mesAtual);
+    }
+    linhas.set(mes, { mes, real, atual, entradas, saidas, saldo: entradas - saidas, acumulado: 0, aPagar: aPagarNoMes(ps, movs, mes, mesAtual) });
+  }
+  // fim do mês atual = hoje + o que ainda falta acontecer no mês
+  const atualL = linhas.get(mesAtual)!;
+  const faltaEntrar = Math.max(0, o.rendaGarantida - rendaRecebida(mesAtual));
+  const faltaSair = restoTetos(mesAtual) + aPagarNoMes(psDivida, movs, mesAtual, mesAtual);
+  atualL.acumulado = hoje + faltaEntrar - faltaSair;
+  let acc = atualL.acumulado;
+  for (let m = somaMes(mesAtual, 1); m <= meses[meses.length - 1]; m = somaMes(m, 1)) { const l = linhas.get(m)!; acc += l.saldo; l.acumulado = acc; }
+  // para trás: fim do mês anterior = início do mês seguinte (só movimentos reais)
+  acc = hoje - ent(mesAtual) + sai(mesAtual);
+  for (let m = somaMes(mesAtual, -1); m >= meses[0]; m = somaMes(m, -1)) { const l = linhas.get(m)!; l.acumulado = acc; acc = acc - l.entradas + l.saidas; }
+  return meses.filter(m => m >= o.inicio && m <= o.fim).map(m => linhas.get(m)!);
+}

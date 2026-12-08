@@ -1,0 +1,31 @@
+import type * as C from "./caixa";
+
+export type Row = Record<string, any>;
+export const NM = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+export const mLabel = (m: string) => NM[+m.slice(5) - 1] + "/" + m.slice(2, 4);
+export const hoje = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+export const curM = () => hoje().slice(0, 7);
+export const brl = (c: number) => (c < 0 ? "−" : "") + "R$ " + (Math.abs(c) / 100).toLocaleString("pt-BR", { minimumFractionDigits: Math.abs(c) % 100 ? 2 : 0, maximumFractionDigits: 2 });
+export const brlK = (c: number) => { const v = Math.abs(c) / 100; return (c < 0 ? "−" : "") + (v >= 1000 ? (v / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " mil" : Math.round(v).toString()); };
+export const cents = (t: string) => { t = String(t).trim().replace(/\s|R\$/g, ""); if (t.includes(",")) t = t.replace(/\./g, "").replace(",", "."); const v = parseFloat(t); return isFinite(v) ? Math.round(v * 100) : 0; };
+export const dm = (d: string) => d.slice(8, 10) + "/" + d.slice(5, 7);
+export const toInput = (c: number) => (c / 100).toString().replace(".", ",");
+
+export interface Data {
+  hh: string; uid: string; papel: string;
+  rendas: Row[]; grupos: Row[]; tetos: Row[]; config: Row | null; nomes: Record<string, string>;
+  contas: C.Conta[]; movs: C.Mov[]; comps: C.Compromisso[]; ps: C.Parcela[];
+}
+
+export function tetoEm(tetos: Row[], grupoId: string, mes: string) {
+  const t = tetos.filter(x => x.grupo_id === grupoId && x.desde <= mes).sort((a, b) => b.desde.localeCompare(a.desde))[0];
+  return t ? Number(t.valor) : 0;
+}
+export const rendaGarantida = (d: Data) => d.rendas.filter(r => r.ativo && r.garantida).reduce((a, r) => a + Number(r.valor), 0);
+export const gruposTeto = (d: Data, mes: string): C.GrupoTeto[] =>
+  d.grupos.map(g => ({ id: g.id, teto: tetoEm(d.tetos, g.id, mes), fixo: g.fixo, poupanca: g.poupanca }));
+export const nomeGrupo = (d: Data, id?: string | null) => d.grupos.find(g => g.id === id)?.nome ?? "";
+export const nomeConta = (d: Data, id?: string | null) => d.contas.find(c => c.id === id)?.nome ?? "";
+export const CREDORES = ["Rodrigo", "Mãe", "Pai", "Scorpius"];
+export const credores = (d: Data) => [...new Set([...CREDORES, ...d.comps.filter(c => c.tipo !== "parcelado").map(c => c.credor)])];
+export const mesesAte = (de: string, n: number, somar: (m: string, k: number) => string) => Array.from({ length: n }, (_, i) => somar(de, i));

@@ -1,0 +1,82 @@
+import { describe, it, expect } from "vitest";
+import * as C from "./caixa";
+
+const contas: C.Conta[] = [
+  { id: "cart", nome: "Carteira", saldo_inicial: 5000, saldo_desde: "2026-12-09" },
+  { id: "banco", nome: "Banco", saldo_inicial: 50000, saldo_desde: "2026-12-09" },
+];
+const mv = (x: Partial<C.Mov>): C.Mov => ({ id: Math.random().toString(), tipo: "gasto", conta_id: "banco", valor: 0, data: "2026-12-10", mes: "2026-12", ...x });
+
+describe("saldo das contas", () => {
+  it("ignora movimentos antes do saldo inicial", () => {
+    expect(C.saldoTotal(contas, [mv({ valor: 999, data: "2026-12-08" })])).toBe(55000);
+  });
+  it("gasto sai, renda entra, transferência só muda de conta, ajuste corrige", () => {
+    const movs = [
+      mv({ valor: 3000 }),
+      mv({ tipo: "renda", valor: 200000 }),
+      mv({ tipo: "transferencia", conta_id: "banco", conta_destino_id: "cart", valor: 10000 }),
+      mv({ tipo: "ajuste", conta_id: "cart", valor: -500 }),
+    ];
+    expect(C.saldoConta(contas[0], movs)).toBe(5000 + 10000 - 500);
+    expect(C.saldoConta(contas[1], movs)).toBe(50000 - 3000 + 200000 - 10000);
+  });
+});
+
+describe("compromissos", () => {
+  const p: C.Parcela = { id: "p1", compromisso_id: "c1", numero: 1, mes: "2026-12", valor: 25000 };
+  it("pagamento parcial deixa o restante em aberto", () => {
+    const movs = [mv({ tipo: "pagamento", parcela_id: "p1", valor: 10000 })];
+    expect(C.restanteParcela(p, movs)).toBe(15000);
+  });
+  it("dividir fecha o total", () => {
+    const d = C.dividir(10000, 3);
+    expect(d.reduce((a, b) => a + b, 0)).toBe(10000);
+    expect(d).toEqual([3333, 3333, 3334]);
+  });
+  it("atrasada conta no mês atual; antecipada some do mês dela", () => {
+    const ps: C.Parcela[] = [
+      { id: "a", compromisso_id: "c", numero: 1, mes: "2026-11", valor: 100 },
+      { id: "b", compromisso_id: "c", numero: 2, mes: "2027-03", valor: 200 },
+    ];
+    const movs = [mv({ tipo: "pagamento", parcela_id: "b", valor: 200 })];
+    expect(C.aPagarNoMes(ps, movs, "2026-12", "2026-12")).toBe(100);
+    expect(C.aPagarNoMes(ps, movs, "2027-03", "2026-12")).toBe(0);
+  });
+});
+
+describe("orçamento por competência", () => {
+  it("parcela de compra conta no grupo no mês dela", () => {
+    const comps: C.Compromisso[] = [{ id: "c", tipo: "parcelado", credor: "Loja", grupo_id: "laz", total: 30000 }];
+    const ps: C.Parcela[] = [1, 2, 3].map(n => ({ id: "p" + n, compromisso_id: "c", numero: n, mes: ["2026-12", "2027-01", "2027-02"][n - 1], valor: 10000 }));
+    const g = C.gastoGrupos("2027-01", [mv({ grupo_id: "laz", valor: 500, mes: "2027-01", data: "2027-01-05" })], comps, ps);
+    expect(g.laz).toBe(10500);
+  });
+});
+
+describe("fluxo de caixa", () => {
+  const grupos: C.GrupoTeto[] = [{ id: "laz", teto: 50000, fixo: false, poupanca: false }];
+  const base = { contas, comps: [] as C.Compromisso[], ps: [] as C.Parcela[], grupos, rendaGarantida: 400000, mesAtual: "2026-12" };
+  it("não desconta duas vezes o que já foi gasto no mês atual", () => {
+    const movs = [mv({ grupo_id: "laz", valor: 20000 })];
+    const [dez] = C.fluxoCaixa({ ...base, movs, inicio: "2026-12", fim: "2026-12" });
+    // hoje: 55000 - 20000 = 35000; falta entrar 400000; falta sair 30000 (resto do lazer)
+    expect(dez.acumulado).toBe(35000 + 400000 - 30000);
+    expect(dez.saidas).toBe(50000);
+  });
+  it("projeção soma a sobra mês a mês e inclui dívida que vence", () => {
+    const comps: C.Compromisso[] = [{ id: "pai", tipo: "pessoa", credor: "Pai", total: 270000 }];
+    const ps: C.Parcela[] = [{ id: "x", compromisso_id: "pai", numero: 1, mes: "2027-02", valor: 270000 }];
+    const l = C.fluxoCaixa({ ...base, comps, ps, movs: [], inicio: "2026-12", fim: "2027-02" });
+    expect(l[1].saldo).toBe(400000 - 50000);
+    expect(l[2].saldo).toBe(400000 - 50000 - 270000);
+    expect(l[2].acumulado).toBe(l[1].acumulado + l[2].saldo);
+  });
+  it("meses passados mostram o real e o saldo no fim de cada um", () => {
+    const movs = [mv({ tipo: "renda", valor: 100000, data: "2026-11-05", mes: "2026-11" }), mv({ valor: 30000, data: "2026-12-10" })];
+    const [nov] = C.fluxoCaixa({ ...base, movs, inicio: "2026-11", fim: "2026-11" });
+    expect(nov.real).toBe(true);
+    expect(nov.entradas).toBe(100000);
+    expect(nov.acumulado).toBe(55000 - 30000 + 30000); // fim de nov = início de dez
+  });
+});
