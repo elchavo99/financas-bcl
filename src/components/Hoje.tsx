@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { sb } from "@/lib/sb";
 import * as C from "@/lib/caixa";
 import { somaMes, diasNoMes } from "@/lib/engine";
-import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, tetoEm, nomeGrupo, nomeConta, credores } from "@/lib/ui";
+import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, tetoEm, nomeGrupo, nomeConta, credores, gruposTeto } from "@/lib/ui";
 
 type Modo = "gasto" | "entrada" | "transf";
 const ESTILO = (c: string) => ({ ["--c" as any]: c });
@@ -18,11 +18,6 @@ export default function Hoje({ d, reload }: { d: Data; reload: () => void }) {
   const vars = sit.filter(s => !s.g.fixo && !s.g.poupanca), fixos = sit.filter(s => s.g.fixo || s.g.poupanca);
   const tetoV = vars.reduce((a, s) => a + s.teto, 0), gastoV = vars.reduce((a, s) => a + s.gasto, 0), pode = tetoV - gastoV;
   const over = sit.filter(s => s.estourou);
-  const total = C.saldoTotal(d.contas, d.movs);
-  const psDivida = d.ps.filter(p => { const c = d.comps.find(x => x.id === p.compromisso_id); return c && c.tipo !== "parcelado" && c.tipo !== "fiado"; });
-  const venceMes = C.aPagarNoMes(psDivida, d.movs, cm, cm);
-  const locacao = d.rendas.find(r => r.garantida && /loca/i.test(r.nome));
-  const locRecebida = locacao ? d.movs.filter(m => m.tipo === "renda" && m.renda_id === locacao.id && m.mes === cm).reduce((a, m) => a + m.valor, 0) : 0;
   const lista = d.movs.filter(m => m.mes === mes);
 
   return (
@@ -32,17 +27,15 @@ export default function Hoje({ d, reload }: { d: Data; reload: () => void }) {
         <b style={{ minWidth: 70, textAlign: "center" }}>{mLabel(mes)}</b>
         <button className="btn sm" disabled={mes >= cm} onClick={() => setMes(somaMes(mes, 1))} aria-label="Próximo mês">›</button>
       </div>
-      <p className="mut" style={{ margin: "10px 0 0" }}>{mes === cm ? `Pode gastar ainda · dia ${now.getDate()} de ${dim}` : `Resultado de ${mLabel(mes)}`}</p>
-      <h1 className="num" style={{ color: pode < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(pode)}</h1>
-      <p style={{ margin: 0, fontWeight: 600 }}>
-        {pode < 0 ? `Passou ${brl(-pode)} do orçamento.` : mes === cm && tetoV && gastoV / tetoV > frac + 0.1 ? `Gastou ${Math.round(gastoV / tetoV * 100)}% com ${Math.round(frac * 100)}% do mês. Segura.` : `Gastou ${brl(gastoV)} de ${brl(tetoV)}.`}
-      </p>
+      {mes === cm ? <Resumo d={d} pode={pode} tetoV={tetoV} gastoV={gastoV} frac={frac} dia={now.getDate()} dim={dim} /> : <>
+        <p className="mut" style={{ margin: "10px 0 0" }}>Resultado de {mLabel(mes)}</p>
+        <h1 className="num" style={{ color: pode < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(pode)}</h1>
+        <p style={{ margin: 0, fontWeight: 600 }}>{pode < 0 ? `Passou ${brl(-pode)} do orçamento.` : `Gastou ${brl(gastoV)} de ${brl(tetoV)}.`}</p>
+      </>}
       {over.length > 0 && <div className="alert">Estourou: {over.map(s => `${s.g.nome} (${brl(s.resta)})`).join(", ")}</div>}
 
-      {mes === cm && <Saldos d={d} reload={reload} total={total} vence={venceMes} />}
-      {mes === cm && locacao && <p className="mut" style={{ margin: "8px 0 0" }}>
-        Locação recebida em {mLabel(cm)}: <b>{brl(locRecebida)}</b> de {brl(Number(locacao.valor))}
-        {locRecebida < Number(locacao.valor) ? ` · falta ${brl(Number(locacao.valor) - locRecebida)} (garantia)` : " · garantia cumprida"}</p>}
+      {mes === cm && <Saldos d={d} reload={reload} />}
+      <Garantia d={d} reload={reload} mes={mes} />
 
       <Lancar d={d} reload={reload} />
 
@@ -74,8 +67,82 @@ export default function Hoje({ d, reload }: { d: Data; reload: () => void }) {
   );
 }
 
+// ---------- resumo: dinheiro de verdade x orçamento ----------
+const COMPLEMENTO = /complemento da garantia/i;
+export const locacaoDe = (d: Data) => d.rendas.find(r => r.garantida && /loca/i.test(r.nome));
+export const complementoDe = (d: Data) => d.rendas.find(r => COMPLEMENTO.test(r.nome));
+function Resumo({ d, pode, tetoV, gastoV, frac, dia, dim }: { d: Data; pode: number; tetoV: number; gastoV: number; frac: number; dia: number; dim: number }) {
+  const cm = curM(), loc = locacaoDe(d), comp = complementoDe(d);
+  const r = C.resumoMes({
+    mes: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps, grupos: gruposTeto(d, cm),
+    rendas: d.rendas.filter(x => x.ativo && x.garantida).map(x => ({ id: x.id, valor: Number(x.valor), somaCom: x.id === loc?.id && comp ? [comp.id] : [] })),
+  });
+  const aperta = r.livre < r.podeOrcamento;
+  return <>
+    <p className="mut" style={{ margin: "10px 0 0" }}>Tem agora (todas as contas)</p>
+    <h1 className="num" style={{ color: r.temAgora < 0 ? "var(--bad)" : "var(--ink)" }}>{brl(r.temAgora)}</h1>
+    <div className="card" style={{ marginTop: 10 }}>
+      <div className="row"><span>+ Ainda vai entrar em {mLabel(cm)}<br /><span className="mut" style={{ fontSize: 13 }}>salário e locação (com a garantia)</span></span><b className="num" style={{ color: "var(--ok)" }}>{brl(r.faltaEntrar)}</b></div>
+      <div className="row"><span>− Contas fixas e poupança a pagar</span><b className="num">{brl(r.fixosAPagar)}</b></div>
+      <div className="row"><span>− Dívidas que vencem (com atrasadas)</span><b className="num">{brl(r.dividasAPagar)}</b></div>
+      <div className="row"><b>= Livre até o fim do mês</b><b className="num" style={{ fontSize: 20, color: r.livre < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(r.livre)}</b></div>
+    </div>
+    <div className="card" style={{ marginTop: 10, borderLeft: `5px solid ${aperta ? "var(--bad)" : "var(--ok)"}` }}>
+      <span className="mut">Pode gastar de verdade · dia {dia} de {dim}</span>
+      <b className="num" style={{ display: "block", fontSize: 30, fontWeight: 800, color: r.podeDeVerdade < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(Math.max(0, r.podeDeVerdade))}</b>
+      <span style={{ fontWeight: 600 }}>{aperta
+        ? `O orçamento ainda deixa ${brl(pode)}, mas o dinheiro só dá ${brl(Math.max(0, r.livre))}.`
+        : tetoV && gastoV / tetoV > frac + 0.1 ? `Gastou ${Math.round(gastoV / tetoV * 100)}% do orçamento com ${Math.round(frac * 100)}% do mês. Segura.`
+        : `Gastou ${brl(gastoV)} de ${brl(tetoV)} do orçamento.`}</span>
+      {r.faltaEntrar > 0 && <p className="mut" style={{ margin: "6px 0 0" }}>Conta com {brl(r.faltaEntrar)} que ainda não entrou. Antes de entrar, o máximo é {brl(Math.max(0, Math.min(pode, r.temAgora - r.fixosAPagar - r.dividasAPagar)))}.</p>}
+    </div>
+  </>;
+}
+
+// ---------- garantia da locação ----------
+const ITENS_LOC = ["Betoneira", "Martelete", "Andaime", "Outro"];
+function Garantia({ d, reload, mes }: { d: Data; reload: () => void; mes: string }) {
+  const loc = locacaoDe(d), comp = complementoDe(d);
+  const [sure, setSure] = useState(false), [hist, setHist] = useState(false);
+  if (!loc) return null;
+  const meta = Number(loc.valor);
+  const doMes = (m: string, id?: string) => d.movs.filter(x => x.tipo === "renda" && x.renda_id === id && x.mes === m);
+  const entradas = doMes(mes, loc.id), comps = doMes(mes, comp?.id);
+  const rendeu = entradas.reduce((a, x) => a + x.valor, 0), completou = comps.reduce((a, x) => a + x.valor, 0);
+  const falta = Math.max(0, meta - rendeu - completou);
+  const porItem: Record<string, number> = {};
+  entradas.forEach(x => { const k = ITENS_LOC.find(i => (x.descricao ?? "").toLowerCase().startsWith(i.toLowerCase())) ?? "Outro"; porItem[k] = (porItem[k] ?? 0) + x.valor; });
+  const meses = Array.from({ length: 6 }, (_, i) => somaMes(mes, -i));
+  const banco = d.contas.find(c => c.nome === "Banco")?.id ?? d.contas[0]?.id;
+  return <>
+    <h2>Locação e garantia · {mLabel(mes)}</h2>
+    <div className="card">
+      <div className="row"><span>Rendeu de locação</span><b className="num">{brl(rendeu)}</b></div>
+      {Object.entries(porItem).map(([k, v]) => <div className="row" key={k} style={{ paddingLeft: 12 }}><span className="mut">{k}</span><span className="num mut">{brl(v)}</span></div>)}
+      <div className="row"><span>Complemento do Rodrigo</span><b className="num">{brl(completou)}</b></div>
+      <div className="row"><b>Total garantido</b><b className="num" style={{ color: falta ? "var(--esc)" : "var(--ok)" }}>{brl(rendeu + completou)} de {brl(meta)}</b></div>
+      {falta > 0 ? <>
+        <p style={{ margin: "8px 0", fontWeight: 600 }}>Falta {brl(falta)} para os {brl(meta)}. Se a locação não render, o Rodrigo completa.</p>
+        {comp && <button className={"btn sm" + (sure ? " ok" : "")} onClick={async () => {
+          if (!sure) { setSure(true); setTimeout(() => setSure(false), 4000); return; }
+          await sb.from("movimentos").insert({ household_id: d.hh, tipo: "renda", renda_id: comp.id, conta_id: banco, valor: falta, data: mes === curM() ? hoje() : mes + "-28", descricao: "Complemento da garantia (Rodrigo)", criado_por: d.uid });
+          reload();
+        }}>{sure ? `Confirmar complemento de ${brl(falta)}` : `Lançar complemento do Rodrigo (${brl(falta)})`}</button>}
+      </> : <p style={{ margin: "8px 0 0", color: "var(--ok)", fontWeight: 600 }}>Garantia cumprida.</p>}
+      {entradas.length > 0 && <details style={{ marginTop: 8 }}><summary className="mut">Ver cada entrada de locação ({entradas.length})</summary>
+        {entradas.map(x => <div className="row" key={x.id}><span><span className="mut">{dm(x.data)}</span> {x.descricao || "Locação"}</span><span className="num">{brl(x.valor)}</span></div>)}</details>}
+      <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setHist(!hist)}>{hist ? "Esconder histórico" : "Histórico da garantia"}</button>
+      {hist && <div className="scroll" style={{ marginTop: 8 }}><table>
+        <thead><tr><th>Mês</th><th>Rendeu</th><th>Rodrigo</th><th>Falta</th></tr></thead>
+        <tbody>{meses.map(m => { const a = doMes(m, loc.id).reduce((s, x) => s + x.valor, 0), b = doMes(m, comp?.id).reduce((s, x) => s + x.valor, 0);
+          return <tr key={m}><td>{mLabel(m)}</td><td>{brl(a)}</td><td>{brl(b)}</td><td className={meta - a - b > 0 ? "over" : ""}>{brl(Math.max(0, meta - a - b))}</td></tr>; })}</tbody>
+      </table></div>}
+    </div>
+  </>;
+}
+
 // ---------- saldos e ajuste ----------
-function Saldos({ d, reload, total, vence }: { d: Data; reload: () => void; total: number; vence: number }) {
+function Saldos({ d, reload }: { d: Data; reload: () => void }) {
   const [aj, setAj] = useState<string | null>(null), [val, setVal] = useState("");
   return (
     <div className="card" style={{ marginTop: 14 }}>
@@ -91,8 +158,6 @@ function Saldos({ d, reload, total, vence }: { d: Data; reload: () => void; tota
           : <span style={{ display: "flex", gap: 8, alignItems: "center" }}><b className="num" style={{ color: s < 0 ? "var(--bad)" : undefined }}>{brl(s)}</b>
             <button className="btn sm" onClick={() => { setAj(c.id); setVal(toInput(s)); }} aria-label={"Ajustar " + c.nome}>Ajustar</button></span>}
       </div>; })}
-      <div className="row"><b>Tem agora</b><b className="num" style={{ fontSize: 20 }}>{brl(total)}</b></div>
-      <p className="mut" style={{ margin: 0 }}>{vence ? `Dívidas vencendo este mês: ${brl(vence)} · depois delas: ${brl(total - vence)}` : "Nenhuma dívida vencendo este mês"}</p>
     </div>
   );
 }
@@ -194,6 +259,7 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
 
       {modo === "entrada" && <>
         {Chips({ items: [...d.rendas.filter(r => r.ativo).map(r => [r.id, r.nome.split(" (")[0]] as [string, string]), ["extra", "Extra / presente"], ["emprestimo", "Empréstimo recebido"]], val: tipoEnt, set: setTipoEnt, c: "var(--ok)" })}
+        {tipoEnt === locacaoDe(d)?.id && <div className="chips">{ITENS_LOC.map(i => <button type="button" key={i} className={"chip" + (desc.startsWith(i) ? " on" : "")} style={ESTILO("var(--esc)")} onClick={() => setDesc(i === "Outro" ? "" : i)}>{i}</button>)}</div>}
         {tipoEnt === "emprestimo" && <>
           <p className="mut" style={{ margin: 0 }}>Quem emprestou (vira dívida)</p>{CredorPicker()}
           <div className="grid2"><label className="mut">Parcelas<input type="number" min={1} max={48} value={nParc} onChange={e => setNParc(Math.max(1, +e.target.value || 1))} /></label>

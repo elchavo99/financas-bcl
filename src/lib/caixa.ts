@@ -115,3 +115,30 @@ export function fluxoCaixa(o: {
   for (let m = somaMes(mesAtual, -1); m >= meses[0]; m = somaMes(m, -1)) { const l = linhas.get(m)!; l.acumulado = acc; acc = acc - l.entradas + l.saidas; }
   return meses.filter(m => m >= o.inicio && m <= o.fim).map(m => linhas.get(m)!);
 }
+
+// ---------- resumo do mês atual: dinheiro de verdade x orçamento ----------
+export interface RendaEsperada { id: string; valor: number; somaCom?: string[] } // somaCom: outras fontes que contam para esta (ex.: complemento da garantia)
+export interface ResumoMes {
+  temAgora: number; faltaEntrar: number; fixosAPagar: number; dividasAPagar: number;
+  livre: number; podeOrcamento: number; podeDeVerdade: number;
+}
+/**
+ * temAgora: saldo das contas. faltaEntrar: renda garantida que ainda não entrou no mês (por fonte).
+ * fixosAPagar: contas fixas e poupança ainda não pagas. dividasAPagar: parcelas em aberto até o mês (inclui atrasadas).
+ * livre: o que sobra de dinheiro até o fim do mês. podeDeVerdade: o menor entre o livre e o que o orçamento permite.
+ */
+export function resumoMes(o: {
+  mes: Mes; contas: Conta[]; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
+  grupos: GrupoTeto[]; rendas: RendaEsperada[];
+}): ResumoMes {
+  const { mes, movs } = o;
+  const temAgora = saldoTotal(o.contas, movs);
+  const recebido = (id: string) => movs.filter(m => m.tipo === "renda" && m.renda_id === id && m.mes === mes).reduce((a, m) => a + m.valor, 0);
+  const faltaEntrar = o.rendas.reduce((a, r) => a + Math.max(0, r.valor - [r.id, ...(r.somaCom ?? [])].reduce((b, id) => b + recebido(id), 0)), 0);
+  const g = gastoGrupos(mes, movs, o.comps, o.ps);
+  const fixosAPagar = o.grupos.filter(x => x.fixo || x.poupanca).reduce((a, x) => a + Math.max(0, x.teto - (g[x.id] ?? 0)), 0);
+  const dividasAPagar = aPagarNoMes(o.ps, movs, mes, mes);
+  const livre = temAgora + faltaEntrar - fixosAPagar - dividasAPagar;
+  const podeOrcamento = o.grupos.filter(x => !x.fixo && !x.poupanca).reduce((a, x) => a + x.teto - (g[x.id] ?? 0), 0);
+  return { temAgora, faltaEntrar, fixosAPagar, dividasAPagar, livre, podeOrcamento, podeDeVerdade: Math.min(livre, podeOrcamento) };
+}

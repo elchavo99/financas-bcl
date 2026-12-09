@@ -80,3 +80,37 @@ describe("fluxo de caixa", () => {
     expect(nov.acumulado).toBe(55000 - 30000 + 30000); // fim de nov = início de dez
   });
 });
+
+describe("resumo do mês", () => {
+  it("dinheiro de verdade limita o que o orçamento permite", () => {
+    const grupos: C.GrupoTeto[] = [
+      { id: "laz", teto: 50000, fixo: false, poupanca: false },
+      { id: "acad", teto: 30000, fixo: true, poupanca: false },
+      { id: "pou", teto: 10000, fixo: true, poupanca: true },
+    ];
+    const comps: C.Compromisso[] = [{ id: "ac", tipo: "acordo", credor: "Rodrigo", total: 54166 }];
+    const ps: C.Parcela[] = [{ id: "p", compromisso_id: "ac", numero: 1, mes: "2026-12", valor: 54166 }];
+    const movs = [
+      mv({ tipo: "renda", renda_id: "loc", valor: 80000 }), // locação rendeu 800 de 2.000
+      mv({ grupo_id: "laz", valor: 10000 }),
+    ];
+    const r = C.resumoMes({ mes: "2026-12", contas, movs, comps, ps, grupos,
+      rendas: [{ id: "sal", valor: 200000 }, { id: "loc", valor: 200000 }] });
+    expect(r.temAgora).toBe(55000 + 80000 - 10000);
+    expect(r.faltaEntrar).toBe(200000 + 120000); // salário inteiro + o que falta da garantia
+    expect(r.fixosAPagar).toBe(40000);
+    expect(r.dividasAPagar).toBe(54166);
+    expect(r.livre).toBe(125000 + 320000 - 40000 - 54166);
+    expect(r.podeOrcamento).toBe(40000);
+    expect(r.podeDeVerdade).toBe(40000);
+  });
+  it("complemento do Rodrigo conta para a garantia da locação", () => {
+    const movs = [mv({ tipo: "renda", renda_id: "loc", valor: 80000 }), mv({ tipo: "renda", renda_id: "comp", valor: 120000 })];
+    const r = C.resumoMes({ mes: "2026-12", contas, movs, comps: [], ps: [], grupos: [], rendas: [{ id: "loc", valor: 200000, somaCom: ["comp"] }] });
+    expect(r.faltaEntrar).toBe(0);
+  });
+  it("sem a renda, o livre manda", () => {
+    const r = C.resumoMes({ mes: "2026-12", contas, movs: [], comps: [], ps: [], grupos: [{ id: "laz", teto: 50000, fixo: false, poupanca: false }], rendas: [] });
+    expect(r.podeDeVerdade).toBe(55000 > 50000 ? 50000 : 55000);
+  });
+});
