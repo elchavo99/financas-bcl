@@ -144,20 +144,33 @@ function Garantia({ d, reload, mes }: { d: Data; reload: () => void; mes: string
 // ---------- saldos e ajuste ----------
 function Saldos({ d, reload }: { d: Data; reload: () => void }) {
   const [aj, setAj] = useState<string | null>(null), [val, setVal] = useState("");
+  const [nova, setNova] = useState(false), [nome, setNome] = useState(""), [saldo, setSaldo] = useState(""), [msg, setMsg] = useState("");
   return (
     <div className="card" style={{ marginTop: 14 }}>
+      <span className="mut">Onde está o dinheiro</span>
       {d.contas.map(c => { const s = C.saldoConta(c, d.movs); return <div className="row" key={c.id}>
         <span>{c.nome}</span>
         {aj === c.id
-          ? <span style={{ display: "flex", gap: 6 }}><input inputMode="decimal" style={{ width: 100 }} value={val} onChange={e => setVal(e.target.value)} placeholder="saldo real" autoFocus />
+          ? <span style={{ display: "flex", gap: 6, alignItems: "center" }}><input inputMode="decimal" style={{ width: 110 }} value={val} onChange={e => setVal(e.target.value)} placeholder="saldo real" aria-label={"Saldo real em " + c.nome} autoFocus />
             <button className="btn sm ok" onClick={async () => {
               const dif = cents(val) - s; setAj(null);
               if (dif !== 0) await sb.from("movimentos").insert({ household_id: d.hh, tipo: "ajuste", conta_id: c.id, valor: dif, data: hoje(), descricao: "Ajuste de saldo", criado_por: d.uid });
               reload();
-            }}>OK</button></span>
+            }}>Salvar</button><button className="btn sm" onClick={() => setAj(null)} aria-label="Cancelar">×</button></span>
           : <span style={{ display: "flex", gap: 8, alignItems: "center" }}><b className="num" style={{ color: s < 0 ? "var(--bad)" : undefined }}>{brl(s)}</b>
             <button className="btn sm" onClick={() => { setAj(c.id); setVal(toInput(s)); }} aria-label={"Ajustar " + c.nome}>Ajustar</button></span>}
       </div>; })}
+      {nova ? <form style={{ display: "grid", gap: 8, paddingTop: 10 }} onSubmit={async e => {
+        e.preventDefault(); if (!nome.trim()) { setMsg("Dá um nome (ex.: Nubank, C6, cofrinho)."); return; }
+        const { error } = await sb.from("contas").insert({ household_id: d.hh, nome: nome.trim(), tipo: /carteira|dinheiro|cofr/i.test(nome) ? "carteira" : "banco", saldo_inicial: cents(saldo), saldo_desde: hoje(), ordem: d.contas.length + 1 });
+        if (error) { setMsg("Não salvou: " + error.message); return; }
+        setNova(false); setNome(""); setSaldo(""); setMsg(""); reload();
+      }}>
+        <div className="grid2"><input placeholder="Nome (ex.: Nubank, C6)" value={nome} onChange={e => setNome(e.target.value)} maxLength={30} autoFocus />
+          <input inputMode="decimal" placeholder="Quanto tem hoje" value={saldo} onChange={e => setSaldo(e.target.value)} /></div>
+        <div style={{ display: "flex", gap: 8 }}><button className="btn sm pri">Adicionar</button><button type="button" className="btn sm" onClick={() => setNova(false)}>Cancelar</button></div>
+        <p className="msg">{msg}</p>
+      </form> : <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setNova(true)}>+ Outro lugar (Nubank, C6, cofrinho…)</button>}
     </div>
   );
 }
@@ -175,7 +188,7 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
   const [destino, setDestino] = useState<string>(d.contas.find(c => c.nome === "Carteira")?.id ?? "");
   const [msg, setMsg] = useState(""), [busy, setBusy] = useState(false);
   const grupos = d.grupos.filter(g => !g.poupanca);
-  const meses = Array.from({ length: 13 }, (_, i) => somaMes(cm, i));
+  const meses = Array.from({ length: 25 }, (_, i) => somaMes(cm, i));
   const cred = credor === "__o" ? outro.trim() : credor;
 
   async function criarCompromisso(tipo: string, total: number, n: number, mes1: string, extra: Record<string, unknown>) {
@@ -253,7 +266,7 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
         </>}
         {como === "fiado" && <>
           <p className="mut" style={{ margin: 0 }}>Quem pagou por ele (vira dívida)</p>{CredorPicker()}
-          <label className="mut">Vai pagar em<select value={primeiro} onChange={e => setPrimeiro(e.target.value)}>{meses.map(k => <option key={k} value={k}>{mLabel(k)}</option>)}</select></label>
+          <label className="mut">Começa a pagar em<select value={primeiro} onChange={e => setPrimeiro(e.target.value)}>{meses.map(k => <option key={k} value={k}>{mLabel(k)}</option>)}</select></label>
         </>}
       </>}
 

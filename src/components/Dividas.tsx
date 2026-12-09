@@ -3,7 +3,7 @@ import { useState } from "react";
 import { sb } from "@/lib/sb";
 import * as C from "@/lib/caixa";
 import { somaMes } from "@/lib/engine";
-import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, credores, nomeGrupo } from "@/lib/ui";
+import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, credores, nomeGrupo, gruposTeto, rendaGarantida } from "@/lib/ui";
 
 const TIPO: Record<string, string> = { acordo: "Acordo", pessoa: "Dívida", parcelado: "Compra parcelada", fiado: "Fiado / adiantado", emprestimo: "Empréstimo recebido" };
 
@@ -20,6 +20,7 @@ export default function Dividas({ d, reload }: { d: Data; reload: () => void }) 
       <p className="mut" style={{ margin: 0 }}>Deve no total</p>
       <h1 className="num">{brl(total)}</h1>
       <p style={{ margin: 0, fontWeight: 600 }}>{venceMes ? `${brl(venceMes)} vencem em ${mLabel(cm)} (com atrasadas).` : `Nada vencendo em ${mLabel(cm)}.`}</p>
+      <Quitacao d={d} />
       <div className="chips" style={{ marginTop: 10 }}>{Object.entries(porCredor).sort((a, b) => b[1] - a[1]).map(([c, v]) =>
         <span key={c} className="card" style={{ padding: "6px 12px", borderLeft: "4px solid var(--oth)" }}>{c} <b className="num">{brl(v)}</b></span>)}</div>
       <NovaDivida d={d} reload={reload} />
@@ -57,8 +58,8 @@ function NovaDivida({ d, reload }: { d: Data; reload: () => void }) {
       <input inputMode="decimal" placeholder="0,00" value={valor} onChange={e => setValor(e.target.value)} aria-label="Valor total" /></div>
     <div className="grid2">
       <label className="mut">Parcelas<input type="number" min={1} max={48} value={n} onChange={e => setN(Math.max(1, +e.target.value || 1))} /></label>
-      <label className="mut">{n > 1 ? "1ª vence em" : "Vence em"}<select value={mes} onChange={e => setMes(e.target.value)}>
-        {Array.from({ length: 13 }, (_, i) => somaMes(cm, i)).map((k, i) => <option key={k} value={k}>{i ? mLabel(k) : "Este mês / atrasada"}</option>)}</select></label>
+      <label className="mut">Começa a pagar em<select value={mes} onChange={e => setMes(e.target.value)}>
+        {Array.from({ length: 25 }, (_, i) => somaMes(cm, i)).map((k, i) => <option key={k} value={k}>{i ? mLabel(k) : "Este mês / já venceu"}</option>)}</select></label>
     </div>
     <input placeholder="O que é (opcional)" value={desc} onChange={e => setDesc(e.target.value)} maxLength={80} />
     <div style={{ display: "flex", gap: 8 }}><button className="btn pri">Lançar dívida</button><button type="button" className="btn" onClick={() => setAberto(false)}>Cancelar</button></div>
@@ -111,5 +112,17 @@ function Compromisso({ d, c, reload }: { d: Data; c: C.Compromisso; reload: () =
       if (!(sure && !pagando)) { setSure(true); setPagando(null); setTimeout(() => setSure(false), 4000); return; }
       await sb.from("compromissos").delete().eq("id", c.id); reload();
     }}>{sure && !pagando ? "Apagar dívida e parcelas?" : "Apagar dívida"}</button>}
+  </div>;
+}
+
+export function Quitacao({ d }: { d: Data }) {
+  const cm = curM();
+  const q = C.previsaoQuitacao({ mesAtual: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps, grupos: gruposTeto(d, cm), rendaGarantida: rendaGarantida(d) });
+  if (!q.pelasParcelas) return <div className="card" style={{ marginTop: 12 }}><b style={{ color: "var(--ok)" }}>Sem dívidas em aberto.</b></div>;
+  return <div className="card" style={{ marginTop: 12 }}>
+    <div className="row"><span>Livre das dívidas pagando só as parcelas</span><b>{mLabel(q.pelasParcelas)}</b></div>
+    {q.comSobra && q.comSobra < q.pelasParcelas && <div className="row"><span>Se usar a sobra de cada mês para antecipar</span><b style={{ color: "var(--ok)" }}>{mLabel(q.comSobra)}</b></div>}
+    {q.porCredor.map(x => <div className="row" key={x.credor} style={{ paddingLeft: 12 }}><span className="mut">{x.credor} · {brl(x.resta)}</span><span className="mut">última parcela {mLabel(x.ultimo)}</span></div>)}
+    <p className="mut" style={{ margin: "6px 0 0" }}>Estimativa: supõe que ele gasta exatamente o orçamento e recebe a renda garantida todo mês.</p>
   </div>;
 }

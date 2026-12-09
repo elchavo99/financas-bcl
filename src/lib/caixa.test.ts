@@ -114,3 +114,15 @@ describe("resumo do mês", () => {
     expect(r.podeDeVerdade).toBe(55000 > 50000 ? 50000 : 55000);
   });
 });
+
+describe("previsão de quitação", () => {
+  it("pelas parcelas e acelerando com a sobra", () => {
+    const comps: C.Compromisso[] = [{ id: "ac", tipo: "acordo", credor: "Rodrigo", total: 1200000 }];
+    const ps: C.Parcela[] = Array.from({ length: 12 }, (_, i) => ({ id: "p" + i, compromisso_id: "ac", numero: i + 1, mes: ["2026-12","2027-01","2027-02","2027-03","2027-04","2027-05","2027-06","2027-07","2027-08","2027-09","2027-10","2027-11"][i], valor: 100000 }));
+    const q = C.previsaoQuitacao({ mesAtual: "2026-12", contas, movs: [], comps, ps, grupos: [{ id: "laz", teto: 200000, fixo: false, poupanca: false }], rendaGarantida: 400000 });
+    expect(q.pelasParcelas).toBe("2027-11");
+    // sobra por mês = 400k - 200k - 100k = 100k; dívida 1.2M cai 200k/mês (parcela + sobra) → 6 meses
+    expect(q.comSobra).toBe("2027-05");
+    expect(q.porCredor[0]).toEqual({ credor: "Rodrigo", resta: 1200000, ultimo: "2027-11" });
+  });
+});

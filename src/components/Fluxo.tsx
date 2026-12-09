@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as C from "@/lib/caixa";
 import { somaMes } from "@/lib/engine";
 import { type Data, brl, brlK, curM, mLabel, dm, gruposTeto, rendaGarantida, nomeGrupo, nomeConta } from "@/lib/ui";
+import { Quitacao } from "./Dividas";
 
 type Preset = "atras12" | "atras6" | "frente6" | "frente12" | "ate28" | "livre";
 const PRESETS: [Preset, string][] = [["atras12", "12m atrás"], ["atras6", "6m atrás"], ["frente6", "6m à frente"], ["frente12", "12m à frente"], ["ate28", "Até dez/28"], ["livre", "Escolher"]];
@@ -26,6 +27,7 @@ export default function Fluxo({ d }: { d: Data }) {
     <>
       <p className="mut" style={{ margin: 0 }}>Dinheiro em mãos no fim de {mLabel(L.mes)}{L.real ? "" : L.atual ? " (previsto)" : " (projeção)"}</p>
       <h1 className="num" style={{ color: L.acumulado < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(L.acumulado)}</h1>
+      <Quitacao d={d} />
       {negativo && <div className="alert">Em {mLabel(negativo.mes)} o dinheiro acaba ({brl(negativo.acumulado)}), mesmo seguindo o orçamento.</div>}
 
       <div className="chips" style={{ marginTop: 12 }}>{PRESETS.map(([k, l]) =>
@@ -37,8 +39,8 @@ export default function Fluxo({ d }: { d: Data }) {
 
       <Grafico linhas={linhas} sel={L.mes} onSel={setSel} />
       <div className="leg">
-        <span style={{ ["--c" as any]: "var(--ok)" }}>Entrou</span><span style={{ ["--c" as any]: "var(--bad)" }}>Saiu</span>
-        <span style={{ ["--c" as any]: "var(--ink)" }}>Em mãos</span><span className="mut">claro = projeção</span>
+        <span style={{ ["--c" as any]: "var(--ok)" }}>Sobra do mês</span><span style={{ ["--c" as any]: "var(--bad)" }}>Faltou no mês</span>
+        <span style={{ ["--c" as any]: "var(--pou)" }}>Em mãos no fim do mês</span><span className="mut">claro = projeção · toque num mês</span>
       </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 18 }}>
@@ -95,29 +97,37 @@ function Grafico({ linhas, sel, onSel }: { linhas: C.LinhaCaixa[]; sel: string; 
     const ro = new ResizeObserver(() => setW(el.clientWidth || 340)); ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const H = 240, pad = { l: w < 420 ? 34 : 48, r: 8, t: 12, b: 26 };
-  const vals = linhas.flatMap(l => [l.entradas, -l.saidas, l.acumulado, 0]);
+  const S = linhas.find(l => l.mes === sel) ?? linhas[0];
+  const W = w - 12, H = 260, pad = { l: 8, r: 8, t: 22, b: 26 };
+  const vals = linhas.flatMap(l => [l.saldo, l.acumulado, 0]);
   const mx = Math.max(...vals), mn = Math.min(...vals), rng = mx - mn || 1;
   const y = (v: number) => pad.t + (mx - v) / rng * (H - pad.t - pad.b);
-  const cw = (w - pad.l - pad.r) / linhas.length, bw = Math.max(3, Math.min(26, cw * 0.36));
-  const step = cw >= 30 ? 1 : cw >= 15 ? 2 : 3;
-  const pts = linhas.map((l, i) => `${pad.l + cw * i + cw / 2},${y(l.acumulado)}`).join(" ");
+  const cw = (W - pad.l - pad.r) / linhas.length, bw = Math.max(4, Math.min(34, cw * 0.6));
+  const step = cw >= 34 ? 1 : cw >= 17 ? 2 : cw >= 9 ? 3 : 6;
+  const cx = (i: number) => pad.l + cw * i + cw / 2;
+  const pts = linhas.map((l, i) => `${cx(i)},${y(l.acumulado)}`).join(" ");
   return <div ref={ref} className="card" style={{ marginTop: 12, padding: 6 }}>
-    <svg width={w - 12} height={H} role="img" aria-label="Entradas, saídas e dinheiro em mãos por mês">
-      {[mx, (mx + mn) / 2, mn].map((v, i) => <g key={i}><line x1={pad.l} x2={w - pad.r} y1={y(v)} y2={y(v)} stroke="var(--line)" />
-        <text x={pad.l - 4} y={y(v) + 4} textAnchor="end" fontSize="11" fill="var(--mut)">{brlK(v)}</text></g>)}
-      <line x1={pad.l} x2={w - pad.r} y1={y(0)} y2={y(0)} stroke="var(--ink)" strokeOpacity=".5" />
+    <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 14px", padding: "4px 6px 0", fontSize: 14 }}>
+      <b>{mLabel(S.mes)}{S.real ? "" : S.atual ? " (previsto)" : " (projeção)"}</b>
+      <span>Sobra <b className="num" style={{ color: S.saldo < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(S.saldo)}</b></span>
+      <span>Em mãos <b className="num">{brl(S.acumulado)}</b></span>
+    </div>
+    <svg width={W} height={H} role="img" aria-label="Sobra de cada mês e dinheiro em mãos">
+      <line x1={pad.l} x2={W - pad.r} y1={y(0)} y2={y(0)} stroke="var(--ink)" strokeOpacity=".4" />
       {linhas.map((l, i) => {
-        const cx = pad.l + cw * i + cw / 2, op = l.real ? 1 : l.atual ? .85 : .45;
+        const op = l.real ? 1 : l.atual ? .85 : .5, top = Math.min(y(l.saldo), y(0)), h = Math.max(2, Math.abs(y(l.saldo) - y(0)));
+        const show = cw >= 30 || l.mes === sel;
         return <g key={l.mes} onClick={() => onSel(l.mes)} style={{ cursor: "pointer" }}>
-          {l.mes === sel && <rect x={cx - cw / 2} y={pad.t} width={cw} height={H - pad.t - pad.b} fill="var(--line)" opacity=".6" />}
-          <rect x={cx - bw - 1} y={y(l.entradas)} width={bw} height={Math.max(1, y(0) - y(l.entradas))} fill="var(--ok)" opacity={op} rx="2" />
-          <rect x={cx + 1} y={y(0)} width={bw} height={Math.max(1, y(-l.saidas) - y(0))} fill="var(--bad)" opacity={op} rx="2" />
-          {(i % step === 0 || l.mes === sel) && <text x={cx} y={H - 8} textAnchor="middle" fontSize="11" fill={l.mes === sel ? "var(--ink)" : "var(--mut)"} fontWeight={l.mes === sel ? 700 : 400}>{mLabel(l.mes).slice(0, 3)}</text>}
+          <rect x={cx(i) - cw / 2} y={0} width={cw} height={H} fill={l.mes === sel ? "var(--line)" : "transparent"} opacity=".55" />
+          <rect x={cx(i) - bw / 2} y={top} width={bw} height={h} rx="3" fill={l.saldo < 0 ? "var(--bad)" : "var(--ok)"} opacity={op} />
+          {show && <text x={cx(i)} y={l.saldo < 0 ? top + h + 12 : top - 4} textAnchor="middle" fontSize="10" fill="var(--mut)">{brlK(l.saldo)}</text>}
+          {(i % step === 0 || l.mes === sel) && <text x={cx(i)} y={H - 8} textAnchor="middle" fontSize="11" fill={l.mes === sel ? "var(--ink)" : "var(--mut)"} fontWeight={l.mes === sel ? 700 : 400}>{mLabel(l.mes).slice(0, 3)}</text>}
         </g>;
       })}
-      <polyline points={pts} fill="none" stroke="var(--ink)" strokeWidth="2.5" strokeLinejoin="round" />
-      {linhas.map((l, i) => <circle key={l.mes} cx={pad.l + cw * i + cw / 2} cy={y(l.acumulado)} r={l.mes === sel ? 5 : 3} fill={l.acumulado < 0 ? "var(--bad)" : "var(--ink)"} />)}
+      <polyline points={pts} fill="none" stroke="var(--pou)" strokeWidth="2.5" strokeLinejoin="round" />
+      {linhas.map((l, i) => <circle key={l.mes} cx={cx(i)} cy={y(l.acumulado)} r={l.mes === sel ? 5 : 3} fill={l.acumulado < 0 ? "var(--bad)" : "var(--pou)"} onClick={() => onSel(l.mes)} />)}
+      {[0, linhas.length - 1].concat(linhas.findIndex(l => l.mes === sel)).filter((v, k, a) => v >= 0 && a.indexOf(v) === k).map(i =>
+        <text key={"v" + i} x={Math.min(Math.max(cx(i), 28), W - 28)} y={y(linhas[i].acumulado) - 8} textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--pou)">{brlK(linhas[i].acumulado)}</text>)}
     </svg>
   </div>;
 }

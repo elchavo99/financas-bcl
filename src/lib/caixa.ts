@@ -142,3 +142,34 @@ export function resumoMes(o: {
   const podeOrcamento = o.grupos.filter(x => !x.fixo && !x.poupanca).reduce((a, x) => a + x.teto - (g[x.id] ?? 0), 0);
   return { temAgora, faltaEntrar, fixosAPagar, dividasAPagar, livre, podeOrcamento, podeDeVerdade: Math.min(livre, podeOrcamento) };
 }
+
+// ---------- previsão de quitação ----------
+export interface Quitacao {
+  pelasParcelas: Mes | null;   // último mês com parcela em aberto, pagando só o combinado
+  comSobra: Mes | null;        // se toda sobra do mês for usada para antecipar
+  porCredor: { credor: string; resta: number; ultimo: Mes }[];
+}
+export function previsaoQuitacao(o: {
+  mesAtual: Mes; contas: Conta[]; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
+  grupos: GrupoTeto[]; rendaGarantida: number; ate?: Mes;
+}): Quitacao {
+  const abertas = o.ps.filter(p => restanteParcela(p, o.movs) > 0);
+  if (!abertas.length) return { pelasParcelas: null, comSobra: null, porCredor: [] };
+  const pelasParcelas = abertas.reduce((a, p) => (p.mes > a ? p.mes : a), abertas[0].mes);
+  const porC = new Map<string, { credor: string; resta: number; ultimo: Mes }>();
+  for (const p of abertas) {
+    const c = o.comps.find(x => x.id === p.compromisso_id); if (!c) continue;
+    const e = porC.get(c.credor) ?? { credor: c.credor, resta: 0, ultimo: p.mes };
+    e.resta += restanteParcela(p, o.movs); if (p.mes > e.ultimo) e.ultimo = p.mes;
+    porC.set(c.credor, e);
+  }
+  // com sobra: a cada mês as parcelas do mês saem normalmente (já estão no fluxo) e a sobra positiva antecipa o resto
+  const linhas = fluxoCaixa({ inicio: o.mesAtual, fim: o.ate ?? somaMes(o.mesAtual, 60), mesAtual: o.mesAtual, contas: o.contas, movs: o.movs, comps: o.comps, ps: o.ps, grupos: o.grupos, rendaGarantida: o.rendaGarantida });
+  let resta = abertas.reduce((a, p) => a + restanteParcela(p, o.movs), 0), comSobra: Mes | null = null;
+  for (const l of linhas) {
+    const doMes = abertas.filter(p => (l.mes === o.mesAtual ? p.mes <= l.mes : p.mes === l.mes)).reduce((a, p) => a + restanteParcela(p, o.movs), 0);
+    resta -= doMes + Math.max(0, l.saldo);
+    if (resta <= 0) { comSobra = l.mes; break; }
+  }
+  return { pelasParcelas, comSobra: comSobra && comSobra < pelasParcelas ? comSobra : pelasParcelas, porCredor: [...porC.values()].sort((a, b) => b.ultimo.localeCompare(a.ultimo)) };
+}
