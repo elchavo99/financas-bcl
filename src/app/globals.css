@@ -41,3 +41,7 @@ th{color:var(--mut);font-weight:600;font-size:13px}
 .leg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin-top:8px;color:var(--mut)}
 .leg span[style]::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;background:var(--c);vertical-align:-1px}
 label.mut{display:grid;gap:4px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tile{font:inherit;text-align:left;display:grid;gap:2px;background:var(--card);color:var(--ink);border:2px solid transparent;border-radius:14px;padding:12px 14px;cursor:pointer}
+.tile b{font-size:clamp(20px,6vw,28px);font-weight:800;line-height:1.15}
+.tile.on{border-color:var(--ink)}

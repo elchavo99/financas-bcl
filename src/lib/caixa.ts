@@ -143,6 +143,51 @@ export function resumoMes(o: {
   return { temAgora, faltaEntrar, fixosAPagar, dividasAPagar, livre, podeOrcamento, podeDeVerdade: Math.min(livre, podeOrcamento) };
 }
 
+// ---------- detalhe do mês atual: os 4 números e de onde vêm ----------
+export interface DetalheMes {
+  emMaos: { id: string; nome: string; saldo: number }[];
+  aReceber: { id: string; esperado: number; recebido: number; falta: number }[];
+  fixos: { id: string; teto: number; pago: number; falta: number }[];          // contas fixas/poupança ainda não pagas
+  dividas: { compromissoId: string; credor: string; descricao?: string | null; tipo: Compromisso["tipo"]; valor: number; atrasada: boolean; meses: Mes[] }[];
+  orcamento: { id: string; teto: number; gasto: number; resta: number }[];      // grupos variáveis (resta pode ser negativo = estourou)
+  totais: { emMaos: number; aReceber: number; aPagar: number; fixos: number; dividas: number; orcamento: number; sobra: number };
+}
+/**
+ * Em mãos: saldo das contas. A receber: renda garantida que falta entrar no mês.
+ * A pagar: contas fixas/poupança não pagas + parcelas em aberto até o mês (inclui atrasadas).
+ * Orçamento: o que ainda resta nos tetos variáveis (só o positivo; grupo estourado conta zero) — ainda não é dívida.
+ * Sobra: em mãos + a receber − a pagar − orçamento (se gastar todo o orçamento).
+ */
+export function detalheMes(o: {
+  mes: Mes; contas: (Conta & { nome: string })[]; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
+  grupos: GrupoTeto[]; rendas: RendaEsperada[];
+}): DetalheMes {
+  const { mes, movs } = o;
+  const emMaos = o.contas.map(c => ({ id: c.id, nome: c.nome, saldo: saldoConta(c, movs) }));
+  const recebido = (id: string) => movs.filter(m => m.tipo === "renda" && m.renda_id === id && m.mes === mes).reduce((a, m) => a + m.valor, 0);
+  const aReceber = o.rendas.map(r => { const rec = [r.id, ...(r.somaCom ?? [])].reduce((b, id) => b + recebido(id), 0); return { id: r.id, esperado: r.valor, recebido: rec, falta: Math.max(0, r.valor - rec) }; });
+  const g = gastoGrupos(mes, movs, o.comps, o.ps);
+  const fixos = o.grupos.filter(x => x.fixo || x.poupanca).map(x => ({ id: x.id, teto: x.teto, pago: g[x.id] ?? 0, falta: Math.max(0, x.teto - (g[x.id] ?? 0)) })).filter(x => x.falta > 0);
+  const porComp = new Map<string, DetalheMes["dividas"][number]>();
+  for (const p of o.ps) {
+    if (p.mes > mes) continue;
+    const r = restanteParcela(p, movs); if (r <= 0) continue;
+    const c = o.comps.find(x => x.id === p.compromisso_id);
+    const e = porComp.get(p.compromisso_id) ?? { compromissoId: p.compromisso_id, credor: c?.credor ?? "?", descricao: c?.descricao, tipo: c?.tipo ?? "pessoa", valor: 0, atrasada: false, meses: [] };
+    e.valor += r; e.atrasada ||= p.mes < mes; e.meses.push(p.mes);
+    porComp.set(p.compromisso_id, e);
+  }
+  const dividas = [...porComp.values()].sort((a, b) => Number(b.atrasada) - Number(a.atrasada) || b.valor - a.valor);
+  const orcamento = o.grupos.filter(x => !x.fixo && !x.poupanca && (x.teto > 0 || (g[x.id] ?? 0) > 0)).map(x => ({ id: x.id, teto: x.teto, gasto: g[x.id] ?? 0, resta: x.teto - (g[x.id] ?? 0) }));
+  const soma = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0);
+  const t = {
+    emMaos: soma(emMaos, x => x.saldo), aReceber: soma(aReceber, x => x.falta),
+    fixos: soma(fixos, x => x.falta), dividas: soma(dividas, x => x.valor), orcamento: soma(orcamento, x => Math.max(0, x.resta)),
+  };
+  const aPagar = t.fixos + t.dividas;
+  return { emMaos, aReceber, fixos, dividas, orcamento, totais: { ...t, aPagar, sobra: t.emMaos + t.aReceber - aPagar - t.orcamento } };
+}
+
 // ---------- previsão de quitação ----------
 export interface Quitacao {
   pelasParcelas: Mes | null;   // último mês com parcela em aberto, pagando só o combinado

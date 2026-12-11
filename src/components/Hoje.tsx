@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { sb } from "@/lib/sb";
 import * as C from "@/lib/caixa";
 import { somaMes, diasNoMes } from "@/lib/engine";
@@ -27,31 +27,17 @@ export default function Hoje({ d, reload }: { d: Data; reload: () => void }) {
         <b style={{ minWidth: 70, textAlign: "center" }}>{mLabel(mes)}</b>
         <button className="btn sm" disabled={mes >= cm} onClick={() => setMes(somaMes(mes, 1))} aria-label="Próximo mês">›</button>
       </div>
-      {mes === cm ? <Resumo d={d} pode={pode} tetoV={tetoV} gastoV={gastoV} frac={frac} dia={now.getDate()} dim={dim} /> : <>
+      {mes === cm ? <Resumo d={d} reload={reload} grupos={<GruposLista vars={vars} frac={frac} atual />} tetoV={tetoV} gastoV={gastoV} frac={frac} dia={now.getDate()} dim={dim} /> : <>
         <p className="mut" style={{ margin: "10px 0 0" }}>Resultado de {mLabel(mes)}</p>
         <h1 className="num" style={{ color: pode < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(pode)}</h1>
         <p style={{ margin: 0, fontWeight: 600 }}>{pode < 0 ? `Passou ${brl(-pode)} do orçamento.` : `Gastou ${brl(gastoV)} de ${brl(tetoV)}.`}</p>
       </>}
       {over.length > 0 && <div className="alert">Estourou: {over.map(s => `${s.g.nome} (${brl(s.resta)})`).join(", ")}</div>}
 
-      {mes === cm && <Saldos d={d} reload={reload} />}
       <Garantia d={d} reload={reload} mes={mes} />
-
       <Lancar d={d} reload={reload} />
 
-      <h2>Quanto resta em cada grupo</h2>
-      <div className="card">
-        {vars.filter(s => s.teto > 0 || s.gasto > 0).map(s => {
-          const c = s.estourou ? "var(--bad)" : s.ritmo && mes === cm ? "var(--esc)" : "var(--ok)";
-          const pct = s.teto ? Math.min(100, s.gasto / s.teto * 100) : 100;
-          return <div key={s.g.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--line)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 600 }}><span>{s.g.nome}</span>
-              <span className="num" style={{ color: s.estourou ? "var(--bad)" : undefined }}>{s.estourou ? "Estourou " + brl(-s.resta) : "Resta " + brl(s.resta)}</span></div>
-            <div className="bar"><i style={{ width: pct + "%", background: c }} />{mes === cm && <u style={{ left: frac * 100 + "%" }} />}</div>
-            <div className="mut" style={{ fontSize: 13 }}>{brl(s.gasto)} de {brl(s.teto)}</div>
-          </div>;
-        })}
-      </div>
+      {mes !== cm && <><h2>Quanto sobrou em cada grupo</h2><GruposLista vars={vars} frac={frac} /></>}
 
       <h2>Contas fixas e poupança</h2>
       <div className="card">
@@ -71,32 +57,84 @@ export default function Hoje({ d, reload }: { d: Data; reload: () => void }) {
 const COMPLEMENTO = /complemento da garantia/i;
 export const locacaoDe = (d: Data) => d.rendas.find(r => r.garantida && /loca/i.test(r.nome));
 export const complementoDe = (d: Data) => d.rendas.find(r => COMPLEMENTO.test(r.nome));
-function Resumo({ d, pode, tetoV, gastoV, frac, dia, dim }: { d: Data; pode: number; tetoV: number; gastoV: number; frac: number; dia: number; dim: number }) {
+type Painel = "maos" | "receber" | "pagar" | "orcamento";
+const PAINEL_KEY = "financas-bcl-painel";
+function Resumo({ d, reload, grupos, tetoV, gastoV, frac, dia, dim }: { d: Data; reload: () => void; grupos: ReactNode; tetoV: number; gastoV: number; frac: number; dia: number; dim: number }) {
   const cm = curM(), loc = locacaoDe(d), comp = complementoDe(d);
-  const r = C.resumoMes({
+  const rendas = d.rendas.filter(x => x.ativo && x.garantida);
+  const r = C.detalheMes({
     mes: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps, grupos: gruposTeto(d, cm),
-    rendas: d.rendas.filter(x => x.ativo && x.garantida).map(x => ({ id: x.id, valor: Number(x.valor), somaCom: x.id === loc?.id && comp ? [comp.id] : [] })),
+    rendas: rendas.map(x => ({ id: x.id, valor: Number(x.valor), somaCom: x.id === loc?.id && comp ? [comp.id] : [] })),
   });
-  const aperta = r.livre < r.podeOrcamento;
+  const t = r.totais;
+  const [aberto, setAberto0] = useState<Painel | null>(() => { try { return (localStorage.getItem(PAINEL_KEY) as Painel) || null; } catch { return null; } });
+  const setAberto = (p: Painel | null) => { setAberto0(p); try { p ? localStorage.setItem(PAINEL_KEY, p) : localStorage.removeItem(PAINEL_KEY); } catch {} };
+  const semEntrar = t.emMaos - t.aPagar - t.orcamento;
+  const Tile = ({ k, label, sub, v, cor }: { k: Painel; label: string; sub: string; v: number; cor?: string }) =>
+    <button type="button" className={"tile" + (aberto === k ? " on" : "")} aria-expanded={aberto === k} onClick={() => setAberto(aberto === k ? null : k)}>
+      <span className="mut">{label}</span>
+      <b className="num" style={{ color: cor }}>{brl(v)}</b>
+      <span className="mut" style={{ fontSize: 12 }}>{sub}</span>
+    </button>;
   return <>
-    <p className="mut" style={{ margin: "10px 0 0" }}>Tem agora (todas as contas)</p>
-    <h1 className="num" style={{ color: r.temAgora < 0 ? "var(--bad)" : "var(--ink)" }}>{brl(r.temAgora)}</h1>
-    <div className="card" style={{ marginTop: 10 }}>
-      <div className="row"><span>+ Ainda vai entrar em {mLabel(cm)}<br /><span className="mut" style={{ fontSize: 13 }}>salário e locação (com a garantia)</span></span><b className="num" style={{ color: "var(--ok)" }}>{brl(r.faltaEntrar)}</b></div>
-      <div className="row"><span>− Contas fixas e poupança a pagar</span><b className="num">{brl(r.fixosAPagar)}</b></div>
-      <div className="row"><span>− Dívidas que vencem (com atrasadas)</span><b className="num">{brl(r.dividasAPagar)}</b></div>
-      <div className="row"><b>= Livre até o fim do mês</b><b className="num" style={{ fontSize: 20, color: r.livre < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(r.livre)}</b></div>
+    <div className="tiles" style={{ marginTop: 12 }}>
+      <Tile k="maos" label="Dinheiro em mãos" sub="todas as contas" v={t.emMaos} cor={t.emMaos < 0 ? "var(--bad)" : undefined} />
+      <Tile k="receber" label="A receber" sub={`ainda em ${mLabel(cm)}`} v={t.aReceber} cor="var(--ok)" />
+      <Tile k="pagar" label="Dívidas a pagar" sub="dívidas + contas fixas" v={t.aPagar} cor={t.aPagar ? "var(--bad)" : undefined} />
+      <Tile k="orcamento" label="Orçamento restante" sub="ainda não é dívida" v={t.orcamento} cor="var(--esc)" />
     </div>
-    <div className="card" style={{ marginTop: 10, borderLeft: `5px solid ${aperta ? "var(--bad)" : "var(--ok)"}` }}>
-      <span className="mut">Pode gastar de verdade · dia {dia} de {dim}</span>
-      <b className="num" style={{ display: "block", fontSize: 30, fontWeight: 800, color: r.podeDeVerdade < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(Math.max(0, r.podeDeVerdade))}</b>
-      <span style={{ fontWeight: 600 }}>{aperta
-        ? `O orçamento ainda deixa ${brl(pode)}, mas o dinheiro só dá ${brl(Math.max(0, r.livre))}.`
-        : tetoV && gastoV / tetoV > frac + 0.1 ? `Gastou ${Math.round(gastoV / tetoV * 100)}% do orçamento com ${Math.round(frac * 100)}% do mês. Segura.`
-        : `Gastou ${brl(gastoV)} de ${brl(tetoV)} do orçamento.`}</span>
-      {r.faltaEntrar > 0 && <p className="mut" style={{ margin: "6px 0 0" }}>Conta com {brl(r.faltaEntrar)} que ainda não entrou. Antes de entrar, o máximo é {brl(Math.max(0, Math.min(pode, r.temAgora - r.fixosAPagar - r.dividasAPagar)))}.</p>}
+    <div className="card" style={{ marginTop: 10, borderLeft: `5px solid ${t.sobra < 0 ? "var(--bad)" : "var(--ok)"}` }}>
+      <span className="mut">Se gastar todo o orçamento, no fim de {mLabel(cm)}</span>
+      <b className="num" style={{ display: "block", fontSize: 26, fontWeight: 800, color: t.sobra < 0 ? "var(--bad)" : "var(--ok)" }}>{t.sobra < 0 ? "Falta " + brl(-t.sobra) : "Sobra " + brl(t.sobra)}</b>
+      <span className="mut">{t.sobra < 0
+        ? `O dinheiro não cobre o orçamento: dá pra gastar no máximo ${brl(Math.max(0, t.orcamento + t.sobra))} dos ${brl(t.orcamento)}.`
+        : tetoV && gastoV / tetoV > frac + 0.1 ? `Gastou ${Math.round(gastoV / tetoV * 100)}% do orçamento no dia ${dia} de ${dim}. Segura.`
+        : `Em mãos + a receber − dívidas − orçamento.`}
+        {t.aReceber > 0 && semEntrar < 0 && ` Antes dos ${brl(t.aReceber)} entrarem, falta ${brl(-semEntrar)}.`}</span>
     </div>
+    {!aberto && <p className="mut" style={{ margin: "8px 2px 0" }}>Toque num número pra ver de onde vem.</p>}
+
+    {aberto === "maos" && <><h2>Dinheiro em mãos · {brl(t.emMaos)}</h2><Saldos d={d} reload={reload} /></>}
+
+    {aberto === "receber" && <><h2>A receber · {brl(t.aReceber)}</h2><div className="card">
+      {r.aReceber.length ? r.aReceber.map(x => { const nome = d.rendas.find(y => y.id === x.id)?.nome ?? "Renda"; return <div className="row" key={x.id}>
+        <span>{nome}<br /><span className="mut" style={{ fontSize: 13 }}>{x.id === loc?.id ? `rendeu + complemento: ${brl(x.recebido)} de ${brl(x.esperado)}` : `entrou ${brl(x.recebido)} de ${brl(x.esperado)}`}</span></span>
+        <b className="num" style={{ color: x.falta ? "var(--ok)" : "var(--mut)" }}>{x.falta ? brl(x.falta) : "Recebido"}</b></div>; })
+        : <p className="mut">Nenhuma renda garantida cadastrada.</p>}
+      <p className="mut" style={{ margin: "8px 0 0" }}>Só entra aqui renda garantida. Extra e empréstimo só contam quando caem.</p>
+    </div></>}
+
+    {aberto === "pagar" && <><h2>Dívidas a pagar · {brl(t.aPagar)}</h2><div className="card">
+      <div className="row"><b>Dívidas e parcelas</b><b className="num">{brl(t.dividas)}</b></div>
+      {r.dividas.length ? r.dividas.map(x => <div className="row" key={x.compromissoId} style={{ paddingLeft: 12 }}>
+        <span>{x.credor}{x.descricao ? ` · ${x.descricao}` : ""}<br /><span className="mut" style={{ fontSize: 13 }}>{x.tipo === "parcelado" ? "Parcelado" : x.tipo === "fiado" ? "Fiado" : x.tipo === "emprestimo" ? "Empréstimo" : x.tipo === "acordo" ? "Acordo" : "Pessoa"} · {x.meses.map(mLabel).join(", ")}</span></span>
+        <span style={{ textAlign: "right" }}><b className="num">{brl(x.valor)}</b>{x.atrasada && <><br /><span className="over" style={{ fontSize: 12 }}>atrasada</span></>}</span>
+      </div>) : <p className="mut" style={{ paddingLeft: 12 }}>Nada vencendo.</p>}
+      <div className="row"><b>Contas fixas e poupança</b><b className="num">{brl(t.fixos)}</b></div>
+      {r.fixos.length ? r.fixos.map(x => <div className="row" key={x.id} style={{ paddingLeft: 12 }}>
+        <span>{nomeGrupo(d, x.id)}{x.pago > 0 && <><br /><span className="mut" style={{ fontSize: 13 }}>pagou {brl(x.pago)} de {brl(x.teto)}</span></>}</span>
+        <b className="num">{brl(x.falta)}</b></div>) : <p className="mut" style={{ paddingLeft: 12 }}>Tudo pago.</p>}
+      <p className="mut" style={{ margin: "8px 0 0" }}>Pagar dívida: aba Dívidas. Marcar conta fixa: lá embaixo.</p>
+    </div></>}
+
+    {aberto === "orcamento" && <><h2>Orçamento restante · {brl(t.orcamento)}</h2>{grupos}
+      <p className="mut" style={{ margin: "6px 2px 0" }}>É o que ainda dá pra gastar dentro dos tetos. Grupo estourado conta zero, não desconta dos outros.</p></>}
   </>;
+}
+
+function GruposLista({ vars, frac, atual }: { vars: { g: any; teto: number; gasto: number; resta: number; estourou: boolean; ritmo: boolean }[]; frac: number; atual?: boolean }) {
+  return <div className="card">
+    {vars.filter(s => s.teto > 0 || s.gasto > 0).map(s => {
+      const c = s.estourou ? "var(--bad)" : s.ritmo && atual ? "var(--esc)" : "var(--ok)";
+      const pct = s.teto ? Math.min(100, s.gasto / s.teto * 100) : 100;
+      return <div key={s.g.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--line)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 600 }}><span>{s.g.nome}</span>
+          <span className="num" style={{ color: s.estourou ? "var(--bad)" : undefined }}>{s.estourou ? "Estourou " + brl(-s.resta) : "Resta " + brl(s.resta)}</span></div>
+        <div className="bar"><i style={{ width: pct + "%", background: c }} />{atual && <u style={{ left: frac * 100 + "%" }} />}</div>
+        <div className="mut" style={{ fontSize: 13 }}>{brl(s.gasto)} de {brl(s.teto)}</div>
+      </div>;
+    })}
+  </div>;
 }
 
 // ---------- garantia da locação ----------

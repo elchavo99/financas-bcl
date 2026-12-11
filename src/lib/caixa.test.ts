@@ -126,3 +126,34 @@ describe("previsão de quitação", () => {
     expect(q.porCredor[0]).toEqual({ credor: "Rodrigo", resta: 1200000, ultimo: "2027-11" });
   });
 });
+
+describe("detalheMes", () => {
+  it("separa em mãos, a receber, a pagar e orçamento, e bate com o resumo", () => {
+    const contas = [{ id: "b", nome: "Banco", saldo_inicial: 100000, saldo_desde: "2026-12-01" }];
+    const movs: C.Mov[] = [
+      { id: "1", tipo: "gasto", conta_id: "b", valor: 30000, data: "2026-12-05", mes: "2026-12", grupo_id: "laz" },
+      { id: "2", tipo: "gasto", conta_id: "b", valor: 5000, data: "2026-12-05", mes: "2026-12", grupo_id: "pre" },
+      { id: "3", tipo: "renda", conta_id: "b", valor: 50000, data: "2026-12-05", mes: "2026-12", renda_id: "sal" },
+    ];
+    const comps: C.Compromisso[] = [{ id: "c1", tipo: "pessoa", credor: "Mãe", total: 40000 }];
+    const ps: C.Parcela[] = [
+      { id: "p1", compromisso_id: "c1", numero: 1, mes: "2026-11", valor: 10000 },
+      { id: "p2", compromisso_id: "c1", numero: 2, mes: "2026-12", valor: 10000 },
+      { id: "p3", compromisso_id: "c1", numero: 3, mes: "2027-01", valor: 20000 },
+    ];
+    const grupos = [
+      { id: "laz", teto: 50000, fixo: false, poupanca: false },
+      { id: "pre", teto: 0, fixo: false, poupanca: false },
+      { id: "cel", teto: 7000, fixo: true, poupanca: false },
+    ];
+    const rendas = [{ id: "sal", valor: 200000 }];
+    const r = C.detalheMes({ mes: "2026-12", contas, movs, comps, ps, grupos, rendas });
+    const res = C.resumoMes({ mes: "2026-12", contas, movs, comps, ps, grupos, rendas });
+    expect(r.totais.emMaos).toBe(res.temAgora);
+    expect(r.totais.aReceber).toBe(150000);
+    expect(r.dividas).toEqual([expect.objectContaining({ credor: "Mãe", valor: 20000, atrasada: true })]);
+    expect(r.totais.aPagar).toBe(res.fixosAPagar + res.dividasAPagar);
+    expect(r.totais.orcamento).toBe(20000); // estourado (pre) conta zero
+    expect(r.totais.sobra).toBe(r.totais.emMaos + 150000 - 27000 - 20000);
+  });
+});
