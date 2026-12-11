@@ -71,7 +71,7 @@ export default function Fluxo({ d }: { d: Data }) {
 }
 
 function Detalhe({ d, L }: { d: Data; L: C.LinhaCaixa }) {
-  const movs = d.movs.filter(m => m.mes === L.mes && m.tipo !== "transferencia");
+  const movs = d.movs.filter(m => m.mes === L.mes);
   const parcelas = d.ps.filter(p => p.mes === L.mes && C.restanteParcela(p, d.movs) > 0);
   if (!L.real && !L.atual) return parcelas.length ? <>
     <h2>Dívidas que vencem em {mLabel(L.mes)}</h2>
@@ -82,9 +82,10 @@ function Detalhe({ d, L }: { d: Data; L: C.LinhaCaixa }) {
     <h2>Extrato de {mLabel(L.mes)}</h2>
     <div className="card">{movs.length ? movs.map(m => {
       const entra = ["renda", "extra", "emprestimo"].includes(m.tipo) || (m.tipo === "ajuste" && m.valor > 0);
-      return <div className="row" key={m.id}><span><span className="mut">{dm(m.data)}</span> {m.descricao || (m.tipo === "gasto" ? nomeGrupo(d, m.grupo_id) : m.tipo)}
-        <br /><span className="mut" style={{ fontSize: 13 }}>{nomeConta(d, m.conta_id)}</span></span>
-        <b className="num" style={{ color: entra ? "var(--ok)" : undefined }}>{entra ? "+" : "−"}{brl(Math.abs(m.valor))}</b></div>;
+      const transf = m.tipo === "transferencia";
+      return <div className="row" key={m.id}><span><span className="mut">{dm(m.data)}</span> {m.descricao || (m.tipo === "gasto" ? nomeGrupo(d, m.grupo_id) : transf ? "Transferência" : m.tipo)}
+        <br /><span className="mut" style={{ fontSize: 13 }}>{transf ? `${nomeConta(d, m.conta_id)} → ${nomeConta(d, m.conta_destino_id)}` : nomeConta(d, m.conta_id)}</span></span>
+        <b className="num" style={{ color: entra ? "var(--ok)" : undefined }}>{transf ? "" : entra ? "+" : "−"}{brl(Math.abs(m.valor))}</b></div>;
     }) : <p className="mut">Sem movimentos.</p>}</div>
   </>;
 }

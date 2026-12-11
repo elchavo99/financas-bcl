@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { sb } from "@/lib/sb";
 import * as C from "@/lib/caixa";
 import { somaMes, diasNoMes } from "@/lib/engine";
@@ -18,7 +18,6 @@ export default function Hoje({ d, reload }: { d: Data; reload: () => void }) {
   const vars = sit.filter(s => !s.g.fixo && !s.g.poupanca), fixos = sit.filter(s => s.g.fixo || s.g.poupanca);
   const tetoV = vars.reduce((a, s) => a + s.teto, 0), gastoV = vars.reduce((a, s) => a + s.gasto, 0), pode = tetoV - gastoV;
   const over = sit.filter(s => s.estourou);
-  const lista = d.movs.filter(m => m.mes === mes);
 
   return (
     <>
@@ -44,10 +43,7 @@ export default function Hoje({ d, reload }: { d: Data; reload: () => void }) {
         {fixos.filter(s => s.teto > 0 || s.gasto > 0).map(s => <FixoRow key={s.g.id} d={d} reload={reload} s={s} mes={mes} />)}
       </div>
 
-      <h2>Movimentos de {mLabel(mes)}</h2>
-      <div className="card">
-        {lista.length ? lista.map(m => <MovRow key={m.id} d={d} m={m} reload={reload} />) : <p className="mut">Nada lançado em {mLabel(mes)}.</p>}
-      </div>
+      <p className="mut" style={{ marginTop: 16 }}>O extrato do mês fica na aba Fluxo.</p>
       <p style={{ marginTop: 30 }}><button className="btn sm" onClick={() => sb.auth.signOut()}>Sair</button></p>
     </>
   );
@@ -183,10 +179,19 @@ function Garantia({ d, reload, mes }: { d: Data; reload: () => void; mes: string
 function Saldos({ d, reload }: { d: Data; reload: () => void }) {
   const [aj, setAj] = useState<string | null>(null), [val, setVal] = useState("");
   const [nova, setNova] = useState(false), [nome, setNome] = useState(""), [saldo, setSaldo] = useState(""), [msg, setMsg] = useState("");
+  const [rem, setRem] = useState<string | null>(null), [msgRem, setMsgRem] = useState("");
+  // Conta sem nenhum movimento some de vez; com movimento só é arquivada (o histórico e os pagamentos já feitos ficam intactos).
+  const usos = (id: string) => d.movs.filter(m => m.conta_id === id || m.conta_destino_id === id).length;
+  async function remover(c: C.Conta) {
+    const n = usos(c.id);
+    const { error } = n === 0 ? await sb.from("contas").delete().eq("id", c.id) : await sb.from("contas").update({ arquivada: true }).eq("id", c.id);
+    if (error) { setMsgRem("Não deu: " + error.message); return; }
+    setRem(null); setMsgRem(""); reload();
+  }
   return (
     <div className="card" style={{ marginTop: 14 }}>
       <span className="mut">Onde está o dinheiro</span>
-      {d.contas.map(c => { const s = C.saldoConta(c, d.movs); return <div className="row" key={c.id}>
+      {d.contas.map(c => { const s = C.saldoConta(c, d.movs); return <Fragment key={c.id}><div className="row">
         <span>{c.nome}</span>
         {aj === c.id
           ? <span style={{ display: "flex", gap: 6, alignItems: "center" }}><input inputMode="decimal" style={{ width: 110 }} value={val} onChange={e => setVal(e.target.value)} placeholder="saldo real" aria-label={"Saldo real em " + c.nome} autoFocus />
@@ -196,8 +201,18 @@ function Saldos({ d, reload }: { d: Data; reload: () => void }) {
               reload();
             }}>Salvar</button><button className="btn sm" onClick={() => setAj(null)} aria-label="Cancelar">×</button></span>
           : <span style={{ display: "flex", gap: 8, alignItems: "center" }}><b className="num" style={{ color: s < 0 ? "var(--bad)" : undefined }}>{brl(s)}</b>
-            <button className="btn sm" onClick={() => { setAj(c.id); setVal(toInput(s)); }} aria-label={"Ajustar " + c.nome}>Ajustar</button></span>}
-      </div>; })}
+            <button className="btn sm" onClick={() => { setAj(c.id); setVal(toInput(s)); }} aria-label={"Ajustar " + c.nome}>Ajustar</button>
+            <button className="btn sm" onClick={() => { setRem(rem === c.id ? null : c.id); setMsgRem(""); }} aria-label={"Remover " + c.nome}>×</button></span>}
+      </div>
+      {rem === c.id && <div style={{ padding: "6px 0 10px", borderBottom: "1px solid var(--line)" }}>
+        {d.contas.length <= 1 ? <p className="mut" style={{ margin: 0 }}>Não dá pra remover a única conta. Cria a nova antes.</p> : <>
+          <p style={{ margin: "0 0 8px" }}>{usos(c.id) === 0 ? `Apagar ${c.nome} de vez?` : `Tirar ${c.nome} da lista? Os lançamentos antigos continuam no histórico.`}
+            {s !== 0 && <b style={{ color: "var(--bad)" }}> Hoje ela tem {brl(s)}, e esse valor sai do “Dinheiro em mãos”. Se o dinheiro foi pra outra conta, faz a transferência antes.</b>}</p>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button className="btn sm pri" onClick={() => remover(c)}>{usos(c.id) === 0 ? "Apagar" : "Remover"}</button>
+            <button className="btn sm" onClick={() => setRem(null)}>Cancelar</button></div></>}
+      </div>}</Fragment>; })}
+      {msgRem && <p className="msg">{msgRem}</p>}
       {nova ? <form style={{ display: "grid", gap: 8, paddingTop: 10 }} onSubmit={async e => {
         e.preventDefault(); if (!nome.trim()) { setMsg("Dá um nome (ex.: Nubank, C6, cofrinho)."); return; }
         const { error } = await sb.from("contas").insert({ household_id: d.hh, nome: nome.trim(), tipo: /carteira|dinheiro|cofr/i.test(nome) ? "carteira" : "banco", saldo_inicial: cents(saldo), saldo_desde: hoje(), ordem: d.contas.length + 1 });
@@ -347,37 +362,5 @@ function FixoRow({ d, reload, s, mes }: { d: Data; reload: () => void; s: { g: a
         await sb.from("movimentos").insert({ household_id: d.hh, tipo: "gasto", conta_id: banco, valor: s.teto, grupo_id: s.g.id, data: mes === curM() ? hoje() : mes + "-01", criado_por: d.uid });
         reload();
       }}>{s.g.poupanca ? "Marcar guardado" : "Marcar pago"}</button>}
-  </div>;
-}
-
-// ---------- movimento (editar / apagar) ----------
-const ROTULO: Record<string, string> = { gasto: "Gasto", renda: "Renda", extra: "Extra", emprestimo: "Empréstimo recebido", pagamento: "Pagamento", transferencia: "Transferência", ajuste: "Ajuste de saldo" };
-function MovRow({ d, m, reload }: { d: Data; m: C.Mov; reload: () => void }) {
-  const [ed, setEd] = useState(false), [sure, setSure] = useState(false);
-  const [v, setV] = useState(toInput(Math.abs(m.valor))), [ds, setDs] = useState(m.descricao ?? ""), [dt, setDt] = useState(m.data);
-  const entra = ["renda", "extra", "emprestimo"].includes(m.tipo) || (m.tipo === "ajuste" && m.valor > 0);
-  const parc = m.parcela_id ? d.ps.find(p => p.id === m.parcela_id) : null;
-  const comp = parc ? d.comps.find(c => c.id === parc.compromisso_id) : null;
-  const titulo = m.descricao || (m.tipo === "gasto" ? nomeGrupo(d, m.grupo_id) : m.tipo === "renda" ? d.rendas.find(r => r.id === m.renda_id)?.nome : comp ? `${comp.credor} (${parc!.numero}ª parcela)` : ROTULO[m.tipo]);
-  const sub = [ROTULO[m.tipo], m.tipo === "gasto" && m.descricao ? nomeGrupo(d, m.grupo_id) : "", m.tipo === "transferencia" ? `${nomeConta(d, m.conta_id)} → ${nomeConta(d, m.conta_destino_id)}` : nomeConta(d, m.conta_id)].filter(Boolean).join(" · ");
-  if (ed) return <div style={{ display: "grid", gap: 8, padding: "10px 0", borderBottom: "1px solid var(--line)" }}>
-    <div className="grid2"><input inputMode="decimal" value={v} onChange={e => setV(e.target.value)} aria-label="Valor" /><input type="date" value={dt} onChange={e => setDt(e.target.value)} /></div>
-    <input value={ds} onChange={e => setDs(e.target.value)} placeholder="Descrição" maxLength={80} />
-    <div style={{ display: "flex", gap: 8 }}>
-      <button className="btn sm ok" onClick={async () => {
-        const nv = cents(v); if (!nv) return;
-        await sb.from("movimentos").update({ valor: m.tipo === "ajuste" && m.valor < 0 ? -nv : nv, descricao: ds.trim() || null, data: dt }).eq("id", m.id);
-        setEd(false); reload();
-      }}>Salvar</button><button className="btn sm" onClick={() => setEd(false)}>Cancelar</button></div>
-  </div>;
-  return <div className="row">
-    <span><span className="mut">{dm(m.data)}</span> {titulo}<br /><span className="mut" style={{ fontSize: 13 }}>{sub}</span></span>
-    <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
-      <b className="num" style={{ color: entra ? "var(--ok)" : undefined }}>{entra ? "+" : m.tipo === "transferencia" ? "" : "−"}{brl(Math.abs(m.valor))}</b>
-      <button className="btn sm" onClick={() => setEd(true)} aria-label="Editar">✎</button>
-      <button className={"btn sm" + (sure ? " pri" : "")} onClick={async () => {
-        if (!sure) { setSure(true); setTimeout(() => setSure(false), 4000); return; }
-        await sb.from("movimentos").delete().eq("id", m.id); reload();
-      }}>{sure ? "Apagar?" : "×"}</button></span>
   </div>;
 }
