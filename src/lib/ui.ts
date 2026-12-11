@@ -13,7 +13,7 @@ export const toInput = (c: number) => (c / 100).toString().replace(".", ",");
 
 export interface Data {
   hh: string; uid: string; papel: string;
-  rendas: Row[]; grupos: Row[]; tetos: Row[]; config: Row | null; nomes: Record<string, string>;
+  rendas: Row[]; grupos: Row[]; gruposTodos: Row[]; tetos: Row[]; config: Row | null; nomes: Record<string, string>;
   contas: C.Conta[]; movs: C.Mov[]; comps: C.Compromisso[]; ps: C.Parcela[];
 }
 
@@ -24,7 +24,7 @@ export function tetoEm(tetos: Row[], grupoId: string, mes: string) {
 export const rendaGarantida = (d: Data) => d.rendas.filter(r => r.ativo && r.garantida).reduce((a, r) => a + Number(r.valor), 0);
 export const gruposTeto = (d: Data, mes: string): C.GrupoTeto[] =>
   d.grupos.map(g => ({ id: g.id, teto: tetoEm(d.tetos, g.id, mes), fixo: g.fixo, poupanca: g.poupanca }));
-export const nomeGrupo = (d: Data, id?: string | null) => d.grupos.find(g => g.id === id)?.nome ?? "";
+export const nomeGrupo = (d: Data, id?: string | null) => (d.gruposTodos ?? d.grupos).find(g => g.id === id)?.nome ?? "";
 export const nomeConta = (d: Data, id?: string | null) => d.contas.find(c => c.id === id)?.nome ?? "";
 export const CREDORES = ["Rodrigo", "Mãe", "Pai", "Scorpius"];
 export const credores = (d: Data) => [...new Set([...CREDORES, ...d.comps.filter(c => c.tipo !== "parcelado").map(c => c.credor)])];

@@ -56,17 +56,17 @@ function Home({ session }: { session: Session }) {
     const hh = m[0].household_id;
     const q = (t: string) => sb.from(t).select("*").eq("household_id", hh);
     const [r, g, cf, ct, mv, cp, pc, mem] = await Promise.all([
-      q("rendas").order("ordem"), q("grupos").eq("arquivado", false).order("ordem"), q("config").maybeSingle(),
+      q("rendas").order("ordem"), q("grupos").order("ordem"), q("config").maybeSingle(),
       q("contas").eq("arquivada", false).order("ordem"), q("movimentos").order("data", { ascending: false }).limit(5000),
       q("compromissos"), q("parcelas").order("mes"), sb.from("membros").select("user_id,papel").eq("household_id", hh),
     ]);
-    const ids = (g.data ?? []).map(x => x.id);
+    const todos = g.data ?? [], ids = todos.map(x => x.id);
     const t = ids.length ? await sb.from("tetos").select("*").in("grupo_id", ids) : { data: [] };
     const nomes: Record<string, string> = {};
     (mem.data ?? []).forEach(x => nomes[x.user_id] = x.user_id === uid ? "você" : (x.papel === "dono" ? "Bruno" : "Rodrigo"));
     const num = (rows: any[] | null, ...k: string[]) => (rows ?? []).map(x => { const y = { ...x }; k.forEach(f => y[f] = Number(y[f])); return y; });
     setD({
-      hh, uid, papel: m[0].papel, rendas: r.data ?? [], grupos: g.data ?? [], tetos: t.data ?? [], config: cf.data, nomes,
+      hh, uid, papel: m[0].papel, rendas: r.data ?? [], grupos: todos.filter(x => !x.arquivado), gruposTodos: todos, tetos: t.data ?? [], config: cf.data, nomes,
       contas: num(ct.data, "saldo_inicial"), movs: num(mv.data, "valor"), comps: num(cp.data, "total"), ps: num(pc.data, "valor"),
     });
   }, [uid]);

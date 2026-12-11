@@ -10,7 +10,7 @@ export default function Historico({ d }: { d: Data }) {
   ])].sort().slice(-12);
   if (!meses.length) return <><h2>Histórico</h2><p className="mut">Começa com o primeiro gasto.</p></>;
   const por = Object.fromEntries(meses.map(m => [m, C.gastoGrupos(m, d.movs, d.comps, d.ps)]));
-  const rows = d.grupos.filter(g => meses.some(m => por[m][g.id]));
+  const rows = d.gruposTodos.filter(g => meses.some(m => por[m][g.id]));
   const ent = (m: string) => d.movs.filter(x => x.mes === m && ["renda", "extra", "emprestimo"].includes(x.tipo)).reduce((a, x) => a + x.valor, 0);
   return (
     <>
