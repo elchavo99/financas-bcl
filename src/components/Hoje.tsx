@@ -183,6 +183,7 @@ function Garantia({ d, reload, mes }: { d: Data; reload: () => void; mes: string
 function Saldos({ d, reload }: { d: Data; reload: () => void }) {
   const [aj, setAj] = useState<string | null>(null), [val, setVal] = useState("");
   const [nova, setNova] = useState(false), [nome, setNome] = useState(""), [saldo, setSaldo] = useState(""), [msg, setMsg] = useState("");
+  const [rem, setRem] = useState<string | null>(null), [msgRem, setMsgRem] = useState("");
   return (
     <div className="card" style={{ marginTop: 14 }}>
       <span className="mut">Onde está o dinheiro</span>
@@ -196,8 +197,16 @@ function Saldos({ d, reload }: { d: Data; reload: () => void }) {
               reload();
             }}>Salvar</button><button className="btn sm" onClick={() => setAj(null)} aria-label="Cancelar">×</button></span>
           : <span style={{ display: "flex", gap: 8, alignItems: "center" }}><b className="num" style={{ color: s < 0 ? "var(--bad)" : undefined }}>{brl(s)}</b>
-            <button className="btn sm" onClick={() => { setAj(c.id); setVal(toInput(s)); }} aria-label={"Ajustar " + c.nome}>Ajustar</button></span>}
+            <button className="btn sm" onClick={() => { setAj(c.id); setVal(toInput(s)); setRem(null); setMsgRem(""); }} aria-label={"Ajustar " + c.nome}>Ajustar</button>
+            <button className={"btn sm" + (rem === c.id ? " pri" : "")} aria-label={"Remover " + c.nome} onClick={async () => {
+              if (d.contas.length <= 1) { setMsgRem("Precisa ficar pelo menos uma conta."); return; }
+              if (rem !== c.id) { setRem(c.id); setMsgRem(s !== 0 ? `Tirar "${c.nome}" também tira ${brl(s)} do total em mãos.` : ""); setTimeout(() => setRem(r => r === c.id ? null : r), 5000); return; }
+              const { error } = await sb.from("contas").update({ arquivada: true }).eq("id", c.id);
+              setRem(null); setMsgRem(error ? "Não removeu: " + error.message : "");
+              reload();
+            }}>{rem === c.id ? "Remover?" : "×"}</button></span>}
       </div>; })}
+      {msgRem && <p className="msg">{msgRem}</p>}
       {nova ? <form style={{ display: "grid", gap: 8, paddingTop: 10 }} onSubmit={async e => {
         e.preventDefault(); if (!nome.trim()) { setMsg("Dá um nome (ex.: Nubank, C6, cofrinho)."); return; }
         const { error } = await sb.from("contas").insert({ household_id: d.hh, nome: nome.trim(), tipo: /carteira|dinheiro|cofr/i.test(nome) ? "carteira" : "banco", saldo_inicial: cents(saldo), saldo_desde: hoje(), ordem: d.contas.length + 1 });
