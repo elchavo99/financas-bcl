@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { sb } from "@/lib/sb";
+import CampoData from "@/components/CampoData";
 import * as C from "@/lib/caixa";
 import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, credores, nomeGrupo, gruposTeto, rendaGarantida } from "@/lib/ui";
 
@@ -43,7 +44,7 @@ function NovaDivida({ d, reload }: { d: Data; reload: () => void }) {
     const c = cred === "__o" ? outro.trim() : cred, v = cents(valor);
     if (!c) { setMsg("Pra quem ele deve?"); return; }
     if (!(v > 0)) { setMsg("Coloca o valor."); return; }
-    if (!venc) { setMsg("Coloca a data de vencimento."); return; }
+    if (!venc) { setMsg("Coloca a data de vencimento (dd/mm/aaaa)."); return; }
     const { data: comp, error } = await sb.from("compromissos").insert({ household_id: d.hh, tipo: acordo ? "acordo" : "pessoa", credor: c, descricao: desc.trim() || null, total: v, criado_por: d.uid }).select("id").single();
     if (error || !comp) { setMsg("Não salvou: " + (error?.message ?? "")); return; }
     const r = await sb.from("parcelas").insert(C.gerarParcelas(v, n, venc).map(p => ({ household_id: d.hh, compromisso_id: comp.id, ...p })));
@@ -60,7 +61,7 @@ function NovaDivida({ d, reload }: { d: Data; reload: () => void }) {
       <input inputMode="decimal" placeholder="0,00" value={valor} onChange={e => setValor(e.target.value)} aria-label="Valor total" /></div>
     <div className="grid2">
       <label className="mut">Parcelas<input type="number" min={1} max={48} value={n} onChange={e => setN(Math.max(1, +e.target.value || 1))} /></label>
-      <label className="mut">{n > 1 ? "1ª vence em" : "Vence em"}<input type="date" value={venc} onChange={e => setVenc(e.target.value)} /></label>
+      <label className="mut">{n > 1 ? "1ª vence em" : "Vence em"}<CampoData value={venc} onChange={setVenc} /></label>
     </div>
     <input placeholder="O que é (opcional)" value={desc} onChange={e => setDesc(e.target.value)} maxLength={80} />
     <div style={{ display: "flex", gap: 8 }}><button className="btn pri">Lançar dívida</button><button type="button" className="btn" onClick={() => setAberto(false)}>Cancelar</button></div>
@@ -91,16 +92,16 @@ function Compromisso({ d, c, reload }: { d: Data; c: C.Compromisso; reload: () =
       const st = r === 0 ? (antec ? "antecipada" : "paga") : pago > 0 ? `parcial · falta ${brl(r)}` : atras ? "atrasada" : "";
       return <div key={p.id} style={{ padding: "8px 0", borderBottom: "1px solid var(--line)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <span><b>{ps.length > 1 ? `${p.numero}/${ps.length} · ` : ""}{p.vence ? `${dm(p.vence)}/${p.vence.slice(2, 4)}` : `${mLabel(p.mes)} (sem data)`}</b> <span className="num">{brl(p.valor)}</span>
+          <span><b>{ps.length > 1 ? `${p.numero}/${ps.length} · ` : ""}{p.vence ? dm(p.vence) : `${mLabel(p.mes)} (sem data)`}</b> <span className="num">{brl(p.valor)}</span>
             {st && <span style={{ fontSize: 13, fontWeight: 700, marginLeft: 6, color: r === 0 ? "var(--ok)" : atras ? "var(--bad)" : "var(--esc)" }}>{st}</span>}
             {pg.length > 0 && <><br /><span className="mut" style={{ fontSize: 13 }}>{pg.map(m => `${brl(m.valor)} em ${dm(m.data)}`).join(" · ")}</span></>}</span>
-          {r > 0 && pagando !== p.id && <span style={{ display: "flex", gap: 6 }}>
+          {r > 0 && pagando !== p.id && <span style={{ display: "flex", gap: 6, flexShrink: 0 }}>
             <button className="btn sm" onClick={() => { setMudando(mudando === p.id ? null : p.id); setNovaData(p.vence ?? p.mes + "-01"); setErro(""); }}>Data</button><button className="btn sm" onClick={() => { setPagando(p.id); setVal(toInput(r)); setSure(false); }}>{p.mes > cm ? "Antecipar" : "Pagar"}</button></span>}
         </div>
         {mudando === p.id && <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-          <input type="date" value={novaData} onChange={e => setNovaData(e.target.value)} aria-label="Novo vencimento" />
+          <CampoData value={novaData} onChange={setNovaData} label="Novo vencimento" />
           <button className="btn sm ok" onClick={async () => {
-            if (!novaData) return;
+            if (!novaData) { setErro("Data inválida. Use dd/mm/aaaa."); return; }
             const { error } = await sb.from("parcelas").update({ vence: novaData, mes: novaData.slice(0, 7) }).eq("id", p.id);
             if (error) { setErro("Não salvou: " + error.message); return; }
             setMudando(null); reload();

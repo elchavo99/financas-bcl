@@ -1,6 +1,7 @@
 "use client";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { sb } from "@/lib/sb";
+import CampoData from "@/components/CampoData";
 import * as C from "@/lib/caixa";
 import { somaMes, diasNoMes } from "@/lib/engine";
 import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, tetoEm, nomeGrupo, nomeConta, credores, gruposTeto } from "@/lib/ui";
@@ -281,7 +282,8 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
   async function enviar() {
     const v = cents(valor);
     if (!(v > 0)) return "Coloca o valor.";
-    if (!primeiro) return "Coloca a data de vencimento.";
+    if (!data) return "Coloca a data (dd/mm/aaaa).";
+    if (!primeiro && (modo === "gasto" ? como === "parcelado" || como === "fiado" : modo === "entrada" && tipoEnt === "emprestimo")) return "Coloca a data de vencimento (dd/mm/aaaa).";
     const base = { household_id: d.hh, data, descricao: desc.trim() || null, criado_por: d.uid };
     if (modo === "gasto") {
       if (!grupo) return "Escolhe o grupo.";
@@ -340,13 +342,13 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
         {Chips({ items: [...d.contas.map(c => [c.id, c.nome] as [string, string]), ["parcelado", "Parcelado"], ["fiado", "Fiado / adiantado"]], val: como, set: setComo, c: "var(--pou)" })}
         {como === "parcelado" && <>
           <div className="grid2"><label className="mut">Parcelas<input type="number" min={2} max={48} value={nParc} onChange={e => setNParc(Math.max(2, +e.target.value || 2))} /></label>
-            <label className="mut">1ª vence em<input type="date" value={primeiro} onChange={e => setPrimeiro(e.target.value)} /></label></div>
+            <label className="mut">1ª vence em<CampoData value={primeiro} onChange={setPrimeiro} /></label></div>
           <input placeholder="Loja ou cartão (opcional)" value={credor === "__o" ? "" : credor} onChange={e => setCredor(e.target.value)} maxLength={40} />
           <p className="mut" style={{ margin: 0 }}>Cada parcela conta no teto do grupo no mês dela.</p>
         </>}
         {como === "fiado" && <>
           <p className="mut" style={{ margin: 0 }}>Quem pagou por ele (vira dívida)</p>{CredorPicker()}
-          <label className="mut">Vence em<input type="date" value={primeiro} onChange={e => setPrimeiro(e.target.value)} /></label>
+          <label className="mut">Vence em<CampoData value={primeiro} onChange={setPrimeiro} /></label>
         </>}
       </>}
 
@@ -356,7 +358,7 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
         {tipoEnt === "emprestimo" && <>
           <p className="mut" style={{ margin: 0 }}>Quem emprestou (vira dívida)</p>{CredorPicker()}
           <div className="grid2"><label className="mut">Parcelas<input type="number" min={1} max={48} value={nParc} onChange={e => setNParc(Math.max(1, +e.target.value || 1))} /></label>
-            <label className="mut">1ª vence em<input type="date" value={primeiro} onChange={e => setPrimeiro(e.target.value)} /></label></div>
+            <label className="mut">1ª vence em<CampoData value={primeiro} onChange={setPrimeiro} /></label></div>
         </>}
         <p className="mut" style={{ margin: 0 }}>Entrou em</p>
         {Chips({ items: d.contas.map(c => [c.id, c.nome] as [string, string]), val: conta, set: setConta, c: "var(--pou)" })}
@@ -369,7 +371,7 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
 
       <div className="grid2" style={{ gridTemplateColumns: "1fr 150px" }}>
         <input placeholder="O que foi (opcional)" value={desc} onChange={e => setDesc(e.target.value)} maxLength={80} />
-        <input type="date" value={data} onChange={e => setData(e.target.value)} aria-label="Data" />
+        <CampoData value={data} onChange={setData} label="Data" />
       </div>
       <button className="btn pri" disabled={busy}>{modo === "gasto" ? "Lançar gasto" : modo === "entrada" ? "Lançar entrada" : "Transferir"}</button>
       <p className="msg">{msg}</p>

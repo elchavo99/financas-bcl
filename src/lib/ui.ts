@@ -8,7 +8,15 @@ export const curM = () => hoje().slice(0, 7);
 export const brl = (c: number) => (c < 0 ? "−" : "") + "R$ " + (Math.abs(c) / 100).toLocaleString("pt-BR", { minimumFractionDigits: Math.abs(c) % 100 ? 2 : 0, maximumFractionDigits: 2 });
 export const brlK = (c: number) => { const v = Math.abs(c) / 100; return (c < 0 ? "−" : "") + (v >= 1000 ? (v / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " mil" : Math.round(v).toString()); };
 export const cents = (t: string) => { t = String(t).trim().replace(/\s|R\$/g, ""); if (t.includes(",")) t = t.replace(/\./g, "").replace(",", "."); const v = parseFloat(t); return isFinite(v) ? Math.round(v * 100) : 0; };
-export const dm = (d: string) => d.slice(8, 10) + "/" + d.slice(5, 7);
+export const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+/** Só os números, com as barras no lugar: "0501" → "05/01". */
+export const mascaraData = (t: string) => { const n = t.replace(/\D/g, "").slice(0, 8); return [n.slice(0, 2), n.slice(2, 4), n.slice(4)].filter(Boolean).join("/"); };
+/** "dd/mm/aaaa" → "aaaa-mm-dd"; "" se incompleta ou se a data não existe. */
+export const isoDe = (t: string) => {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(t); if (!m) return "";
+  const [, d, mes, a] = m, dt = new Date(Date.UTC(+a, +mes - 1, +d));
+  return +a >= 2000 && dt.getUTCMonth() === +mes - 1 && dt.getUTCDate() === +d ? `${a}-${mes}-${d}` : "";
+};
 export const toInput = (c: number) => (c / 100).toString().replace(".", ",");
 
 export interface Data {
