@@ -31,6 +31,14 @@ export function tetoEm(tetos: Row[], grupoId: string, mes: string) {
 }
 /** Previsto de uma renda no mês. Fixa: o mesmo valor sempre. Variável: só o que foi colocado naquele mês (sem nada = 0). */
 export const valorRenda = (d: Data, r: Row, mes: string) => r.variavel ? Number(d.rendasMes.find(x => x.renda_id === r.id && x.mes === mes)?.valor ?? 0) : Number(r.valor);
+export const locacaoDe = (d: Data) => d.rendas.find(r => r.garantida && /loca/i.test(r.nome));
+/** Seguro da locação combinado, com quanto a locação rende em cada mês (o maior entre previsto e recebido). undefined = sem seguro. */
+export const seguroDe = (d: Data) => {
+  const limite = Number(d.config?.seguro_limite ?? 0), desde = d.config?.seguro_desde as string | null, loc = locacaoDe(d);
+  if (!limite || !desde) return undefined;
+  const recebido = (m: string) => d.movs.filter(x => x.tipo === "renda" && x.renda_id === loc?.id && x.mes === m).reduce((a, x) => a + x.valor, 0);
+  return { limite, desde, locacao: (m: string) => loc ? Math.max(valorRenda(d, loc, m), recebido(m)) : 0 };
+};
 export const rendaGarantida = (d: Data, mes: string) => d.rendas.filter(r => r.ativo && r.garantida).reduce((a, r) => a + valorRenda(d, r, mes), 0);
 export const gruposTeto = (d: Data, mes: string): C.GrupoTeto[] =>
   d.grupos.map(g => ({ id: g.id, teto: tetoEm(d.tetos, g.id, mes), fixo: g.fixo, poupanca: g.poupanca }));

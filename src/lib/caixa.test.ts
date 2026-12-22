@@ -225,3 +225,21 @@ it("renda variável: conta só no mês em que tem valor, no plano e no fluxo", (
   expect(C.planoOrcamento({ ...o, fim: "2027-03", grupos }).map(p => p.entra)).toEqual([90000, 200000, 250000, 200000]);
   expect(C.fluxoCaixa({ ...o, inicio: "2026-12", fim: "2027-03", grupos }).map(l => l.entradas)).toEqual([90000, 200000, 250000, 200000]);
 });
+
+describe("seguro da locação", () => {
+  const conta: C.Conta[] = [{ id: "c", nome: "C6", saldo_inicial: 0, saldo_desde: "2026-01-01" }];
+  const grupos = [{ id: "m", nome: "Mercado", tipo: "essencial", teto: 300000, fixo: false, poupanca: false }];
+  const base = { mesAtual: "2026-12", contas: conta, movs: [] as C.Mov[], comps: [] as C.Compromisso[], ps: [] as C.Parcela[], faltaEntrar: 0, grupos };
+  it("cobre até o limite menos a locação, acumula como dívida e a sobra devolve", () => {
+    const renda: Record<string, number> = { "2027-01": 50000, "2027-02": 250000, "2027-03": 400000 }, loc: Record<string, number> = { "2027-02": 120000 };
+    const r = C.planoOrcamento({ ...base, fim: "2027-03", rendaGarantida: m => renda[m] ?? 0, seguro: { limite: 200000, desde: "2027-01", locacao: m => loc[m] ?? 0 } });
+    expect(r.map(p => [p.seguroLimite, p.seguro, p.aindaFalta, p.devolve, p.seguroDeve])).toEqual([
+      [0, 0, 300000, 0, 0], [200000, 200000, 50000, 0, 200000], [80000, 50000, 0, 0, 250000], [200000, 0, 0, 100000, 150000]]);
+  });
+  it("o que já foi usado no mês reduz o limite", () => {
+    const comps: C.Compromisso[] = [{ id: "s", tipo: "emprestimo", credor: "Rodrigo", total: 50000, seguro: true }];
+    const movs = [mv({ tipo: "emprestimo", conta_id: "c", valor: 50000, compromisso_id: "s" })];
+    const [p] = C.planoOrcamento({ ...base, movs, comps, fim: "2026-12", rendaGarantida: 0, seguro: { limite: 200000, desde: "2026-12", locacao: 0 } });
+    expect([p.seguroLimite, p.seguro, p.aindaFalta]).toEqual([150000, 150000, 100000]);
+  });
+});

@@ -79,7 +79,7 @@ function Home({ session }: { session: Session }) {
     if (!d?.hh) return;
     let timer: ReturnType<typeof setTimeout>;
     const ch = sb.channel("hh-" + d.hh);
-    ["movimentos", "compromissos", "parcelas", "contas", "grupos", "tetos", "rendas", "rendas_mes"].forEach(t =>
+    ["movimentos", "compromissos", "parcelas", "contas", "grupos", "tetos", "rendas", "rendas_mes", "config"].forEach(t =>
       ch.on("postgres_changes", { event: "*", schema: "public", table: t }, () => { clearTimeout(timer); timer = setTimeout(load, 300); }));
     ch.subscribe();
     return () => { clearTimeout(timer); sb.removeChannel(ch); };

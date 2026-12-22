@@ -1,6 +1,7 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import { sb } from "@/lib/sb";
+import { somaMes } from "@/lib/engine";
 import CampoDia from "@/components/CampoDia";
 import * as C from "@/lib/caixa";
 import { type Data, type Row, brl, cents, curM, hoje, mLabel, toInput, tetoEm, rendaGarantida, valorRenda } from "@/lib/ui";
@@ -24,7 +25,7 @@ export default function Orcamento({ d, reload }: { d: Data; reload: () => void }
       <p className="msg">{msg}</p>
 
       <h2>Renda esperada por mês</h2>
-      <div className="card">{d.rendas.map(r => <div className="row" key={r.id}>
+      <div className="card">{d.rendas.filter(r => r.ativo).map(r => <div className="row" key={r.id}>
         <span><b>{r.nome}</b><br /><button className="chip" style={{ minHeight: 28, fontSize: 12, ["--c" as any]: r.garantida ? "var(--ok)" : "var(--mut)" }}
           onClick={async () => done((await sb.from("rendas").update({ garantida: !r.garantida }).eq("id", r.id)).error)}>{r.garantida ? "Paga as contas" : "Fora do orçamento"}</button>{" "}
           <button className={"chip" + (r.variavel ? " on" : "")} aria-pressed={!!r.variavel} style={{ minHeight: 28, fontSize: 12, ["--c" as any]: "var(--pou)" }} onClick={async () => {
@@ -40,6 +41,15 @@ export default function Orcamento({ d, reload }: { d: Data; reload: () => void }
         {money(valorRenda(d, r, cm), async c => done((r.variavel ? await sb.from("rendas_mes").upsert({ renda_id: r.id, mes: cm, valor: c }) : await sb.from("rendas").update({ valor: c }).eq("id", r.id)).error))}
       </div>)}</div>
       <p className="mut">O que entrou de verdade se lança em Hoje → Entrada.</p>
+
+      <h2>Seguro da locação</h2>
+      <div className="card">
+        <div className="row"><span><b>Limite por mês</b><br /><span className="mut" style={{ fontSize: 13 }}>cobre o que faltar no orçamento; o que usar vira dívida com o Rodrigo</span></span>
+          {money(Number(d.config?.seguro_limite ?? 0), async c => done((await sb.from("config").upsert({ household_id: d.hh, seguro_limite: c, seguro_desde: d.config?.seguro_desde ?? cm })).error))}</div>
+        <div className="row"><span>Vale a partir de</span><select value={d.config?.seguro_desde ?? cm} style={{ width: "auto" }} aria-label="Seguro vale a partir de"
+          onChange={async e => done((await sb.from("config").upsert({ household_id: d.hh, seguro_desde: e.target.value })).error)}>
+          {[...new Set([d.config?.seguro_desde ?? cm, ...Array.from({ length: 13 }, (_, i) => somaMes(cm, i))])].sort().map(k => <option key={k} value={k}>{mLabel(k)}</option>)}</select></div>
+      </div>
 
       <h2>Tetos por grupo (valem a partir de {mLabel(cm)})</h2>
       <div className="card">{d.grupos.map(g => <GrupoRow key={g.id} d={d} g={g} reload={reload} done={done} onErro={setMsg}
@@ -75,6 +85,7 @@ export default function Orcamento({ d, reload }: { d: Data; reload: () => void }
         <li>Nenhum grupo passa do teto. Estourou, tira de outro (lazer primeiro).</li>
         <li>No dia do salário: primeiro a parcela e a poupança.</li>
         <li>Locação acima de R$ 2.000 antecipa a dívida.</li>
+        <li>Seguro da locação: só pra gasto dentro do orçamento, só se precisar. O que usar vira dívida com o Rodrigo.</li>
         <li>Sobra do mês vai pra dívida ou poupança.</li>
         <li>Cartão de crédito guardado nos 3 primeiros meses.</li>
         <li>Fechamento mensal de 15 min: previsto x realizado.</li>

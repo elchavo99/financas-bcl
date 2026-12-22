@@ -4,7 +4,7 @@ import { sb } from "@/lib/sb";
 import CampoData from "@/components/CampoData";
 import * as C from "@/lib/caixa";
 import { somaMes, diasNoMes } from "@/lib/engine";
-import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, tetoEm, nomeGrupo, nomeConta, credores, gruposTeto, valorRenda } from "@/lib/ui";
+import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, tetoEm, nomeGrupo, nomeConta, credores, gruposTeto, valorRenda, locacaoDe, seguroDe } from "@/lib/ui";
 
 type Modo = "gasto" | "entrada" | "transf";
 const ESTILO = (c: string) => ({ ["--c" as any]: c });
@@ -53,7 +53,6 @@ export default function Hoje({ d, reload }: { d: Data; reload: () => void }) {
 
 // ---------- resumo: dinheiro de verdade x orçamento ----------
 const COMPLEMENTO = /complemento da garantia/i;
-export const locacaoDe = (d: Data) => d.rendas.find(r => r.garantida && /loca/i.test(r.nome));
 export const complementoDe = (d: Data) => d.rendas.find(r => COMPLEMENTO.test(r.nome));
 type Painel = "maos" | "receber" | "pagar" | "orcamento";
 const PAINEL_KEY = "financas-bcl-painel";
@@ -170,40 +169,59 @@ function GruposLista({ vars, frac, atual }: { vars: { g: any; teto: number; gast
 // ---------- garantia da locação ----------
 const ITENS_LOC = ["Betoneira", "Martelete", "Andaime", "Outro"];
 function Garantia({ d, reload, mes }: { d: Data; reload: () => void; mes: string }) {
-  const loc = locacaoDe(d), comp = complementoDe(d);
-  const [sure, setSure] = useState(false), [hist, setHist] = useState(false);
+  const loc = locacaoDe(d), seg = seguroDe(d), cm = curM();
+  const [hist, setHist] = useState(false), [aberto, setAberto] = useState(false), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false);
+  const [valor, setValor] = useState(""), [data, setData] = useState(hoje()), [devolver, setDevolver] = useState(""), [conta, setConta] = useState("");
   if (!loc) return null;
-  const meta = valorRenda(d, loc, mes);
-  const doMes = (m: string, id?: string) => d.movs.filter(x => x.tipo === "renda" && x.renda_id === id && x.mes === m);
-  const entradas = doMes(mes, loc.id), comps = doMes(mes, comp?.id);
-  const rendeu = entradas.reduce((a, x) => a + x.valor, 0), completou = comps.reduce((a, x) => a + x.valor, 0);
-  const falta = Math.max(0, meta - rendeu - completou);
+  const entradas = d.movs.filter(x => x.tipo === "renda" && x.renda_id === loc.id && x.mes === mes);
+  const rendeuEm = (m: string) => d.movs.filter(x => x.tipo === "renda" && x.renda_id === loc.id && x.mes === m).reduce((a, x) => a + x.valor, 0);
+  const rendeu = rendeuEm(mes), usado = C.seguroUsado(mes, d.movs, d.comps), disp = C.seguroDisponivel(seg, mes, rendeu, usado);
+  const deve = d.comps.filter(c => c.seguro).reduce((a, c) => a + C.restanteCompromisso(c, d.ps, d.movs), 0);
   const porItem: Record<string, number> = {};
   entradas.forEach(x => { const k = ITENS_LOC.find(i => (x.descricao ?? "").toLowerCase().startsWith(i.toLowerCase())) ?? "Outro"; porItem[k] = (porItem[k] ?? 0) + x.valor; });
   const meses = Array.from({ length: 6 }, (_, i) => somaMes(mes, -i));
-  const banco = d.contas.find(c => c.nome === "Banco")?.id ?? d.contas[0]?.id;
+  async function usar() {
+    const v = cents(valor);
+    if (!(v > 0)) { setMsg("Coloca quanto vai usar."); return; }
+    if (v > disp) { setMsg(`O seguro cobre até ${brl(disp)} em ${mLabel(mes)}.`); return; }
+    if (!data || data.slice(0, 7) !== mes || data > hoje()) { setMsg(`A data tem que ser de ${mLabel(mes)}, até hoje.`); return; }
+    if (!devolver || devolver <= data) { setMsg("Coloca a data combinada pra devolver, depois do dia do uso."); return; }
+    if (!conta) { setMsg("Escolhe em qual conta entrou."); return; }
+    setBusy(true);
+    const { data: c, error } = await sb.from("compromissos").insert({ household_id: d.hh, tipo: "emprestimo", seguro: true, credor: "Rodrigo", descricao: `Seguro da locação ${mLabel(mes)}`, total: v, criado_por: d.uid }).select("id").single();
+    if (error || !c) { setBusy(false); setMsg("Não salvou: " + (error?.message ?? "")); return; }
+    let e = (await sb.from("parcelas").insert(C.gerarParcelas(v, 1, devolver).map(p => ({ household_id: d.hh, compromisso_id: c.id, ...p })))).error;
+    if (!e) e = (await sb.from("movimentos").insert({ household_id: d.hh, tipo: "emprestimo", conta_id: conta, valor: v, data, compromisso_id: c.id, descricao: "Seguro da locação", criado_por: d.uid })).error;
+    if (e) await sb.from("compromissos").delete().eq("id", c.id);
+    setBusy(false);
+    if (e) { setMsg("Não salvou: " + e.message); return; }
+    setAberto(false); setMsg(`${brl(v)} do seguro lançado. Virou dívida com o Rodrigo pra ${dm(devolver)}.`); reload();
+  }
   return <>
-    <h2>Locação e garantia · {mLabel(mes)}</h2>
+    <h2>Locação e seguro · {mLabel(mes)}</h2>
     <div className="card">
       <div className="row"><span>Rendeu de locação</span><b className="num">{brl(rendeu)}</b></div>
       {Object.entries(porItem).map(([k, v]) => <div className="row" key={k} style={{ paddingLeft: 12 }}><span className="mut">{k}</span><span className="num mut">{brl(v)}</span></div>)}
-      <div className="row"><span>Complemento do Rodrigo</span><b className="num">{brl(completou)}</b></div>
-      <div className="row"><b>Total garantido</b><b className="num" style={{ color: falta ? "var(--esc)" : "var(--ok)" }}>{brl(rendeu + completou)} de {brl(meta)}</b></div>
-      {falta > 0 ? <>
-        <p style={{ margin: "8px 0", fontWeight: 600 }}>Falta {brl(falta)} para os {brl(meta)}. Se a locação não render, o Rodrigo completa.</p>
-        {comp && <button className={"btn sm" + (sure ? " ok" : "")} onClick={async () => {
-          if (!sure) { setSure(true); setTimeout(() => setSure(false), 4000); return; }
-          await sb.from("movimentos").insert({ household_id: d.hh, tipo: "renda", renda_id: comp.id, conta_id: banco, valor: falta, data: mes === curM() ? hoje() : mes + "-28", descricao: "Complemento da garantia (Rodrigo)", criado_por: d.uid });
-          reload();
-        }}>{sure ? `Confirmar complemento de ${brl(falta)}` : `Lançar complemento do Rodrigo (${brl(falta)})`}</button>}
-      </> : <p style={{ margin: "8px 0 0", color: "var(--ok)", fontWeight: 600 }}>Garantia cumprida.</p>}
+      {seg && mes < seg.desde ? <p className="mut" style={{ margin: "8px 0 0" }}>O seguro de {brl(seg.limite)} começa em {mLabel(seg.desde)}.</p> : seg && <>
+        <div className="row"><span>Seguro usado</span><b className="num">{brl(usado)}</b></div>
+        <div className="row"><span><b>Seguro disponível</b><br /><span className="mut" style={{ fontSize: 13 }}>{brl(seg.limite)} menos o que a locação rendeu e o que já usou</span></span><b className="num" style={{ color: "var(--esc)" }}>{brl(disp)}</b></div>
+        {mes === cm && disp > 0 && !aberto && <button className="btn sm" style={{ marginTop: 8 }} onClick={() => { setAberto(true); setMsg(""); setConta(d.contas.length === 1 ? d.contas[0].id : ""); setData(hoje()); }}>Usar o seguro</button>}
+        {aberto && mes === cm && <div style={{ display: "grid", gap: 10, paddingTop: 10 }}>
+          <label className="mut">Quanto precisa (até {brl(disp)})<input inputMode="decimal" placeholder="0,00" value={valor} onChange={e => setValor(e.target.value)} /></label>
+          <div className="grid2"><label className="mut">Entrou em<CampoData value={data} onChange={setData} /></label><label className="mut">Devolver até<CampoData value={devolver} onChange={setDevolver} /></label></div>
+          <p className="mut" style={{ margin: 0 }}>Em qual conta</p>
+          <div className="chips">{d.contas.map(c => <button type="button" key={c.id} className={"chip" + (conta === c.id ? " on" : "")} style={ESTILO("var(--pou)")} onClick={() => setConta(c.id)}>{c.nome}</button>)}</div>
+          <div style={{ display: "flex", gap: 8 }}><button className="btn sm pri" disabled={busy} onClick={usar}>Usar e virar dívida</button><button className="btn sm" onClick={() => setAberto(false)}>Cancelar</button></div>
+        </div>}
+        <p className="mut" style={{ margin: "8px 0 0" }}>Só pra gasto dentro do orçamento, e só se precisar. O que usar vira dívida com o Rodrigo.</p></>}
+      {deve > 0 && <div className="row"><b>Seguro a devolver</b><b className="num" style={{ color: "var(--bad)" }}>{brl(deve)}</b></div>}
+      {msg && <p className="msg">{msg}</p>}
       {entradas.length > 0 && <details style={{ marginTop: 8 }}><summary className="mut">Ver cada entrada de locação ({entradas.length})</summary>
         {entradas.map(x => <div className="row" key={x.id}><span><span className="mut">{dm(x.data)}</span> {x.descricao || "Locação"}</span><span className="num">{brl(x.valor)}</span></div>)}</details>}
-      <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setHist(!hist)}>{hist ? "Esconder histórico" : "Histórico da garantia"}</button>
+      <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setHist(!hist)}>{hist ? "Esconder histórico" : "Histórico"}</button>
       {hist && <div className="scroll" style={{ marginTop: 8 }}><table>
-        <thead><tr><th>Mês</th><th>Rendeu</th><th>Rodrigo</th><th>Falta</th></tr></thead>
-        <tbody>{meses.map(m => { const a = doMes(m, loc.id).reduce((s, x) => s + x.valor, 0), b = doMes(m, comp?.id).reduce((s, x) => s + x.valor, 0);
-          return <tr key={m}><td>{mLabel(m)}</td><td>{brl(a)}</td><td>{brl(b)}</td><td className={meta - a - b > 0 ? "over" : ""}>{brl(Math.max(0, meta - a - b))}</td></tr>; })}</tbody>
+        <thead><tr><th>Mês</th><th>Locação rendeu</th><th>Seguro usado</th></tr></thead>
+        <tbody>{meses.map(m => <tr key={m}><td>{mLabel(m)}</td><td>{brl(rendeuEm(m))}</td><td>{brl(C.seguroUsado(m, d.movs, d.comps))}</td></tr>)}</tbody>
       </table></div>}
     </div>
   </>;

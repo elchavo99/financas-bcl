@@ -8,7 +8,7 @@ export interface Mov {
   valor: number; data: string; mes: Mes; grupo_id?: string | null; renda_id?: string | null;
   parcela_id?: string | null; compromisso_id?: string | null; descricao?: string | null;
 }
-export interface Compromisso { id: string; tipo: "acordo" | "pessoa" | "parcelado" | "fiado" | "emprestimo"; credor: string; descricao?: string | null; grupo_id?: string | null; total: number }
+export interface Compromisso { id: string; tipo: "acordo" | "pessoa" | "parcelado" | "fiado" | "emprestimo"; credor: string; descricao?: string | null; grupo_id?: string | null; total: number; seguro?: boolean }
 export interface Parcela { id: string; compromisso_id: string; numero: number; mes: Mes; valor: number; vence?: string | null }
 export interface GrupoTeto { id: string; teto: number; fixo: boolean; poupanca: boolean }
 
@@ -179,9 +179,22 @@ export interface PlanoMes {
   disponivel: number; // o que fica pros gastos do dia a dia (negativo = nem dívida e conta fixa cabem)
   orcamento: number; pode: number; cortar: number; falta: number; fim: number;
   cortes: { id: string; de: number; para: number }[];
+  seguro: number;       // quanto do seguro da locação cobre a falta (vira dívida)
+  seguroLimite: number; // quanto do seguro está disponível no mês
+  aindaFalta: number;   // o que falta mesmo usando o seguro
+  devolve: number;      // sobra do mês usada pra devolver seguro de meses anteriores da projeção
+  seguroDeve: number;   // seguro acumulado a devolver no fim do mês (só o projetado)
   itens: { dividas: ItemPlano[]; fixos: ItemPlano[]; orcamento: ItemPlano[] }; // o que compõe cada total
 }
 export interface ItemPlano { id: string; valor: number }
+/** Seguro da locação já usado no mês (empréstimos marcados como seguro). */
+export const seguroUsado = (mes: Mes, movs: Mov[], comps: Compromisso[]) => {
+  const ids = new Set(comps.filter(c => c.seguro).map(c => c.id));
+  return movs.filter(m => m.tipo === "emprestimo" && m.mes === mes && m.compromisso_id && ids.has(m.compromisso_id)).reduce((a, m) => a + m.valor, 0);
+};
+/** Limite do mês menos o que a locação rende e o que já foi usado. Antes de `desde`, zero. */
+export const seguroDisponivel = (s: { limite: number; desde: Mes } | undefined, mes: Mes, locacao: number, usado: number) =>
+  s && mes >= s.desde ? Math.max(0, s.limite - locacao - usado) : 0;
 /**
  * Do mês atual até `fim`, em sequência: dinheiro + renda garantida − dívidas − contas fixas e poupança = o que dá pra gastar,
  * no máximo o orçamento (tetos variáveis, já sem o gasto e as parcelas de compras do mês).
@@ -190,8 +203,10 @@ export interface ItemPlano { id: string; valor: number }
 export function planoOrcamento(o: {
   fim: Mes; mesAtual: Mes; contas: Conta[]; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
   grupos: (GrupoTeto & { nome: string; tipo: string })[]; rendaGarantida: PorMes; faltaEntrar: number;
+  seguro?: { limite: number; desde: Mes; locacao: PorMes };
 }): PlanoMes[] {
   let caixa = saldoTotal(o.contas, o.movs);
+  let deve = 0;
   if (o.fim < o.mesAtual) return [];
   return mesesEntre(o.mesAtual, o.fim).map(mes => {
     const atual = mes === o.mesAtual, g = gastoGrupos(mes, o.movs, o.comps, o.ps);
@@ -200,8 +215,12 @@ export function planoOrcamento(o: {
     const inicio = caixa, entra = atual ? o.faltaEntrar : noMes(o.rendaGarantida, mes), dividas = aPagarNoMes(o.ps, o.movs, mes, o.mesAtual);
     const fixos = soma(abertos.filter(x => x.fixo || x.poupanca)), orcamento = soma(vars);
     const disponivel = inicio + entra - dividas - fixos, pode = Math.min(orcamento, Math.max(0, disponivel)), cortar = orcamento - pode;
-    caixa = Math.max(0, disponivel - pode); // o que faltou já aparece como extra deste mês; não passa pro seguinte
-    return { mes, atual, inicio, entra, dividas, fixos, disponivel, orcamento, pode, cortar, falta: Math.max(0, -disponivel), fim: caixa, cortes: sugerirCortes(vars, cortar), itens: {
+    const falta = Math.max(0, orcamento - disponivel), sobra = Math.max(0, disponivel - orcamento);
+    const seguroLimite = seguroDisponivel(o.seguro, mes, o.seguro ? noMes(o.seguro.locacao, mes) : 0, seguroUsado(mes, o.movs, o.comps));
+    const seguro = Math.min(falta, seguroLimite), devolve = Math.min(sobra, deve);
+    deve += seguro - devolve;
+    caixa = sobra - devolve; // o que faltou já aparece neste mês; não passa pro seguinte
+    return { mes, atual, inicio, entra, dividas, fixos, disponivel, orcamento, pode, cortar, falta: Math.max(0, -disponivel), fim: caixa, cortes: sugerirCortes(vars, cortar), seguro, seguroLimite, aindaFalta: falta - seguro, devolve, seguroDeve: deve, itens: {
       dividas: o.ps.filter(x => (atual ? x.mes <= mes : x.mes === mes)).map(x => ({ id: x.id, valor: restanteParcela(x, o.movs) })).filter(x => x.valor > 0),
       fixos: abertos.filter(x => (x.fixo || x.poupanca) && x.resta > 0).map(x => ({ id: x.id, valor: x.resta })), orcamento: vars.map(x => ({ id: x.id, valor: x.resta })) } };
   });
