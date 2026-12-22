@@ -2,7 +2,6 @@
 import { useState } from "react";
 import { sb } from "@/lib/sb";
 import * as C from "@/lib/caixa";
-import { somaMes } from "@/lib/engine";
 import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, credores, nomeGrupo, gruposTeto, rendaGarantida } from "@/lib/ui";
 
 const TIPO: Record<string, string> = { acordo: "Acordo", pessoa: "Dívida", parcelado: "Compra parcelada", fiado: "Fiado / adiantado", emprestimo: "Empréstimo recebido" };
@@ -34,32 +33,34 @@ export default function Dividas({ d, reload }: { d: Data; reload: () => void }) 
 }
 
 function NovaDivida({ d, reload }: { d: Data; reload: () => void }) {
-  const cm = curM();
   const [aberto, setAberto] = useState(false);
-  const [cred, setCred] = useState(""), [outro, setOutro] = useState(""), [valor, setValor] = useState(""), [n, setN] = useState(1), [mes, setMes] = useState(cm), [desc, setDesc] = useState(""), [msg, setMsg] = useState("");
+  const [cred, setCred] = useState(""), [outro, setOutro] = useState(""), [valor, setValor] = useState(""), [n, setN] = useState(1), [venc, setVenc] = useState(hoje()), [ehAcordo, setEhAcordo] = useState(false), [desc, setDesc] = useState(""), [msg, setMsg] = useState("");
   if (!aberto) return <button className="btn" style={{ marginTop: 14, width: "100%" }} onClick={() => setAberto(true)}>+ Nova dívida</button>;
-  const nomes = credores(d);
+  const nomes = credores(d), temAcordo = d.comps.some(c => c.tipo === "acordo" && C.restanteCompromisso(c, d.ps, d.movs) > 0);
+  const acordo = ehAcordo && cred === "Rodrigo" && !temAcordo;
   return <form className="card entry" onSubmit={async e => {
     e.preventDefault();
     const c = cred === "__o" ? outro.trim() : cred, v = cents(valor);
     if (!c) { setMsg("Pra quem ele deve?"); return; }
     if (!(v > 0)) { setMsg("Coloca o valor."); return; }
-    const { data: comp, error } = await sb.from("compromissos").insert({ household_id: d.hh, tipo: "pessoa", credor: c, descricao: desc.trim() || null, total: v, criado_por: d.uid }).select("id").single();
+    if (!venc) { setMsg("Coloca a data de vencimento."); return; }
+    const { data: comp, error } = await sb.from("compromissos").insert({ household_id: d.hh, tipo: acordo ? "acordo" : "pessoa", credor: c, descricao: desc.trim() || null, total: v, criado_por: d.uid }).select("id").single();
     if (error || !comp) { setMsg("Não salvou: " + (error?.message ?? "")); return; }
-    await sb.from("parcelas").insert(C.dividir(v, n).map((x, i) => ({ household_id: d.hh, compromisso_id: comp.id, numero: i + 1, mes: somaMes(mes, i), valor: x })));
-    setValor(""); setDesc(""); setCred(""); setOutro(""); setN(1); setAberto(false); reload();
+    const r = await sb.from("parcelas").insert(C.gerarParcelas(v, n, venc).map(p => ({ household_id: d.hh, compromisso_id: comp.id, ...p })));
+    if (r.error) { await sb.from("compromissos").delete().eq("id", comp.id); setMsg("Não salvou: " + r.error.message); return; }
+    setValor(""); setDesc(""); setCred(""); setOutro(""); setN(1); setEhAcordo(false); setMsg(""); setAberto(false); reload();
   }}>
     <div className="chips">
       {nomes.map(x => <button type="button" key={x} className={"chip" + (cred === x ? " on" : "")} style={{ ["--c" as any]: "var(--oth)" }} onClick={() => setCred(x)}>{x}</button>)}
       <button type="button" className={"chip" + (cred === "__o" ? " on" : "")} style={{ ["--c" as any]: "var(--oth)" }} onClick={() => setCred("__o")}>+ Outro</button>
     </div>
     {cred === "__o" && <input placeholder="Nome" value={outro} onChange={e => setOutro(e.target.value)} maxLength={40} />}
+    {cred === "Rodrigo" && !temAcordo && <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={ehAcordo} onChange={e => setEhAcordo(e.target.checked)} style={{ width: 20, height: 20, minHeight: 0 }} />É o acordo (a parcela desconta da sobra planejada)</label>}
     <div className="big" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 26, fontWeight: 800 }}>R$
       <input inputMode="decimal" placeholder="0,00" value={valor} onChange={e => setValor(e.target.value)} aria-label="Valor total" /></div>
     <div className="grid2">
       <label className="mut">Parcelas<input type="number" min={1} max={48} value={n} onChange={e => setN(Math.max(1, +e.target.value || 1))} /></label>
-      <label className="mut">Começa a pagar em<select value={mes} onChange={e => setMes(e.target.value)}>
-        {Array.from({ length: 25 }, (_, i) => somaMes(cm, i)).map((k, i) => <option key={k} value={k}>{i ? mLabel(k) : "Este mês / já venceu"}</option>)}</select></label>
+      <label className="mut">{n > 1 ? "1ª vence em" : "Vence em"}<input type="date" value={venc} onChange={e => setVenc(e.target.value)} /></label>
     </div>
     <input placeholder="O que é (opcional)" value={desc} onChange={e => setDesc(e.target.value)} maxLength={80} />
     <div style={{ display: "flex", gap: 8 }}><button className="btn pri">Lançar dívida</button><button type="button" className="btn" onClick={() => setAberto(false)}>Cancelar</button></div>
@@ -74,6 +75,8 @@ function Compromisso({ d, c, reload }: { d: Data; c: C.Compromisso; reload: () =
   const [abrir, setAbrir] = useState(c.tipo !== "acordo" || resta > 0);
   const [pagando, setPagando] = useState<string | null>(null), [val, setVal] = useState(""), [conta, setConta] = useState(d.contas.find(x => x.nome === "Banco")?.id ?? d.contas[0]?.id ?? "");
   const [sure, setSure] = useState(false);
+  const [mudando, setMudando] = useState<string | null>(null), [novaData, setNovaData] = useState(""), [erro, setErro] = useState("");
+  const temPagamento = ps.some(p => C.pagoParcela(p, d.movs) > 0);
   const pagos = (p: C.Parcela) => d.movs.filter(m => m.tipo === "pagamento" && m.parcela_id === p.id);
   return <div className="card" style={{ marginTop: 14 }}>
     <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
@@ -84,15 +87,25 @@ function Compromisso({ d, c, reload }: { d: Data; c: C.Compromisso; reload: () =
     {ps.length > 3 && <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setAbrir(!abrir)}>{abrir ? "Esconder parcelas" : `Ver ${ps.length} parcelas`}</button>}
     {(abrir || ps.length <= 3) && ps.map(p => {
       const r = C.restanteParcela(p, d.movs), pago = p.valor - r, pg = pagos(p);
-      const antec = r === 0 && pg.length > 0 && pg.every(m => m.mes < p.mes);
-      const st = r === 0 ? (antec ? "antecipada" : "paga") : pago > 0 ? `parcial · falta ${brl(r)}` : p.mes < cm ? "atrasada" : "";
+      const antec = r === 0 && pg.length > 0 && pg.every(m => m.mes < p.mes), atras = C.atrasada(p, hoje());
+      const st = r === 0 ? (antec ? "antecipada" : "paga") : pago > 0 ? `parcial · falta ${brl(r)}` : atras ? "atrasada" : "";
       return <div key={p.id} style={{ padding: "8px 0", borderBottom: "1px solid var(--line)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <span><b>{ps.length > 1 ? `${p.numero}/${ps.length} · ` : ""}{mLabel(p.mes)}</b> <span className="num">{brl(p.valor)}</span>
-            {st && <span style={{ fontSize: 13, fontWeight: 700, marginLeft: 6, color: r === 0 ? "var(--ok)" : p.mes < cm ? "var(--bad)" : "var(--esc)" }}>{st}</span>}
+          <span><b>{ps.length > 1 ? `${p.numero}/${ps.length} · ` : ""}{p.vence ? `${dm(p.vence)}/${p.vence.slice(2, 4)}` : `${mLabel(p.mes)} (sem data)`}</b> <span className="num">{brl(p.valor)}</span>
+            {st && <span style={{ fontSize: 13, fontWeight: 700, marginLeft: 6, color: r === 0 ? "var(--ok)" : atras ? "var(--bad)" : "var(--esc)" }}>{st}</span>}
             {pg.length > 0 && <><br /><span className="mut" style={{ fontSize: 13 }}>{pg.map(m => `${brl(m.valor)} em ${dm(m.data)}`).join(" · ")}</span></>}</span>
-          {r > 0 && pagando !== p.id && <button className="btn sm" onClick={() => { setPagando(p.id); setVal(toInput(r)); setSure(false); }}>{p.mes > cm ? "Antecipar" : "Pagar"}</button>}
+          {r > 0 && pagando !== p.id && <span style={{ display: "flex", gap: 6 }}>
+            <button className="btn sm" onClick={() => { setMudando(mudando === p.id ? null : p.id); setNovaData(p.vence ?? p.mes + "-01"); setErro(""); }}>Data</button><button className="btn sm" onClick={() => { setPagando(p.id); setVal(toInput(r)); setSure(false); }}>{p.mes > cm ? "Antecipar" : "Pagar"}</button></span>}
         </div>
+        {mudando === p.id && <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          <input type="date" value={novaData} onChange={e => setNovaData(e.target.value)} aria-label="Novo vencimento" />
+          <button className="btn sm ok" onClick={async () => {
+            if (!novaData) return;
+            const { error } = await sb.from("parcelas").update({ vence: novaData, mes: novaData.slice(0, 7) }).eq("id", p.id);
+            if (error) { setErro("Não salvou: " + error.message); return; }
+            setMudando(null); reload();
+          }}>Salvar</button></div>}
+        {mudando === p.id && erro && <p className="msg">{erro}</p>}
         {pagando === p.id && <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>R$<input inputMode="decimal" value={val} onChange={e => { setVal(e.target.value); setSure(false); }} aria-label="Valor pago" /></div>
           <div className="chips">{d.contas.map(x => <button type="button" key={x.id} className={"chip" + (conta === x.id ? " on" : "")} style={{ ["--c" as any]: "var(--pou)" }} onClick={() => setConta(x.id)}>{x.nome}</button>)}</div>
@@ -108,7 +121,7 @@ function Compromisso({ d, c, reload }: { d: Data; c: C.Compromisso; reload: () =
         </div>}
       </div>;
     })}
-    {c.tipo !== "acordo" && <button className={"btn sm" + (sure && !pagando ? " pri" : "")} style={{ marginTop: 10 }} onClick={async () => {
+    {(c.tipo !== "acordo" || !temPagamento) && <button className={"btn sm" + (sure && !pagando ? " pri" : "")} style={{ marginTop: 10 }} onClick={async () => {
       if (!(sure && !pagando)) { setSure(true); setPagando(null); setTimeout(() => setSure(false), 4000); return; }
       await sb.from("compromissos").delete().eq("id", c.id); reload();
     }}>{sure && !pagando ? "Apagar dívida e parcelas?" : "Apagar dívida"}</button>}

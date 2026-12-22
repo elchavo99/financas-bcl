@@ -1,5 +1,5 @@
 // Caixa v2: contas, movimentos (extrato) e compromissos com parcelas. Valores em centavos.
-import { mesesEntre, somaMes, type Mes } from "./engine";
+import { diasNoMes, mesesEntre, somaMes, type Mes } from "./engine";
 
 export type TipoMov = "gasto" | "renda" | "extra" | "emprestimo" | "pagamento" | "transferencia" | "ajuste";
 export interface Conta { id: string; nome: string; saldo_inicial: number; saldo_desde: string }
@@ -9,7 +9,7 @@ export interface Mov {
   parcela_id?: string | null; compromisso_id?: string | null; descricao?: string | null;
 }
 export interface Compromisso { id: string; tipo: "acordo" | "pessoa" | "parcelado" | "fiado" | "emprestimo"; credor: string; descricao?: string | null; grupo_id?: string | null; total: number }
-export interface Parcela { id: string; compromisso_id: string; numero: number; mes: Mes; valor: number }
+export interface Parcela { id: string; compromisso_id: string; numero: number; mes: Mes; valor: number; vence?: string | null }
 export interface GrupoTeto { id: string; teto: number; fixo: boolean; poupanca: boolean }
 
 const ENTRADAS: TipoMov[] = ["renda", "extra", "emprestimo"];
@@ -39,6 +39,51 @@ export function dividir(total: number, n: number): number[] {
   const base = Math.floor(total / n), out = Array(n).fill(base);
   out[n - 1] += total - base * n;
   return out;
+}
+/** Dia dentro do mês; se o mês não tem esse dia (31 em fev), usa o último. */
+export const diaNoMes = (mes: Mes, dia: number) => `${mes}-${String(Math.min(dia, diasNoMes(mes))).padStart(2, "0")}`;
+/** Parcelas mensais a partir da data da primeira, sempre no mesmo dia. */
+export const gerarParcelas = (total: number, n: number, primeira: string) => dividir(total, n).map((valor, i) => {
+  const mes = somaMes(primeira.slice(0, 7), i);
+  return { numero: i + 1, mes, vence: diaNoMes(mes, +primeira.slice(8, 10)), valor };
+});
+/** Com data: atrasa no dia seguinte ao vencimento. Sem data: só quando o mês vira. */
+export const atrasada = (p: Parcela, hoje: string) => (p.vence ? p.vence < hoje : p.mes < hoje.slice(0, 7));
+
+// ---------- agenda: o que entra e o que vence, dia a dia ----------
+export interface ItemAgenda { id: string; tipo: "entra" | "sai"; nome: string; data: string; valor: number; atrasada: boolean; semData: boolean; saldo: number | null }
+/**
+ * Parte do dinheiro em mãos e soma/desconta por data. Renda atrasada aparece, mas não conta (saldo null).
+ * Dívida atrasada ou sem data (do mês ou antes) conta como se fosse hoje. Dívida sem data de mês futuro: dia 1º.
+ * No mesmo dia, a dívida sai antes da renda entrar. Não inclui gastos do dia a dia nem contas fixas.
+ */
+export function agenda(o: {
+  hoje: string; ate: string; emMaos: number; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
+  rendas: { id: string; nome: string; dia: number | null; valor: number; faltaAtual: number }[];
+}): { itens: ItemAgenda[]; aperto: ItemAgenda | null } {
+  const mesAtual = o.hoje.slice(0, 7), itens: ItemAgenda[] = [];
+  for (const r of o.rendas) {
+    if (!r.dia) continue;
+    for (const mes of mesesEntre(mesAtual, o.ate.slice(0, 7))) {
+      const valor = mes === mesAtual ? r.faltaAtual : r.valor, data = diaNoMes(mes, r.dia);
+      if (valor > 0 && data <= o.ate) itens.push({ id: r.id + mes, tipo: "entra", nome: r.nome, data, valor, atrasada: data < o.hoje, semData: false, saldo: null });
+    }
+  }
+  for (const p of o.ps) {
+    const valor = restanteParcela(p, o.movs), data = p.vence ?? p.mes + "-01";
+    if (valor <= 0 || data > o.ate) continue;
+    itens.push({ id: p.id, tipo: "sai", nome: o.comps.find(c => c.id === p.compromisso_id)?.credor ?? "?", data, valor, atrasada: atrasada(p, o.hoje), semData: !p.vence, saldo: null });
+  }
+  const efetiva = (i: ItemAgenda) => (i.data < o.hoje ? o.hoje : i.data);
+  itens.sort((a, b) => efetiva(a).localeCompare(efetiva(b)) || (a.tipo === b.tipo ? a.data.localeCompare(b.data) : a.tipo === "sai" ? -1 : 1));
+  let saldo = o.emMaos, aperto: ItemAgenda | null = null;
+  for (const i of itens) {
+    if (i.tipo === "entra" && i.atrasada) continue;
+    saldo += i.tipo === "entra" ? i.valor : -i.valor;
+    i.saldo = saldo;
+    if (saldo < 0 && !aperto) aperto = i;
+  }
+  return { itens, aperto };
 }
 /** Em aberto que vence no mês. No mês atual, as atrasadas também entram. */
 export function aPagarNoMes(ps: Parcela[], movs: Mov[], mes: Mes, mesAtual: Mes): number {
@@ -148,7 +193,7 @@ export interface DetalheMes {
   emMaos: { id: string; nome: string; saldo: number }[];
   aReceber: { id: string; esperado: number; recebido: number; falta: number }[];
   fixos: { id: string; teto: number; pago: number; falta: number }[];          // contas fixas/poupança ainda não pagas
-  dividas: { compromissoId: string; credor: string; descricao?: string | null; tipo: Compromisso["tipo"]; valor: number; atrasada: boolean; meses: Mes[] }[];
+  dividas: { compromissoId: string; credor: string; descricao?: string | null; tipo: Compromisso["tipo"]; valor: number; atrasada: boolean; meses: Mes[]; vencs: (string | null)[] }[];
   orcamento: { id: string; teto: number; gasto: number; resta: number }[];      // grupos variáveis (resta pode ser negativo = estourou)
   totais: { emMaos: number; aReceber: number; aPagar: number; fixos: number; dividas: number; orcamento: number; sobra: number };
 }
@@ -160,7 +205,7 @@ export interface DetalheMes {
  */
 export function detalheMes(o: {
   mes: Mes; contas: (Conta & { nome: string })[]; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
-  grupos: GrupoTeto[]; rendas: RendaEsperada[];
+  grupos: GrupoTeto[]; rendas: RendaEsperada[]; hoje?: string;
 }): DetalheMes {
   const { mes, movs } = o;
   const emMaos = o.contas.map(c => ({ id: c.id, nome: c.nome, saldo: saldoConta(c, movs) }));
@@ -173,8 +218,8 @@ export function detalheMes(o: {
     if (p.mes > mes) continue;
     const r = restanteParcela(p, movs); if (r <= 0) continue;
     const c = o.comps.find(x => x.id === p.compromisso_id);
-    const e = porComp.get(p.compromisso_id) ?? { compromissoId: p.compromisso_id, credor: c?.credor ?? "?", descricao: c?.descricao, tipo: c?.tipo ?? "pessoa", valor: 0, atrasada: false, meses: [] };
-    e.valor += r; e.atrasada ||= p.mes < mes; e.meses.push(p.mes);
+    const e = porComp.get(p.compromisso_id) ?? { compromissoId: p.compromisso_id, credor: c?.credor ?? "?", descricao: c?.descricao, tipo: c?.tipo ?? "pessoa", valor: 0, atrasada: false, meses: [], vencs: [] };
+    e.valor += r; e.atrasada ||= o.hoje ? atrasada(p, o.hoje) : p.mes < mes; e.meses.push(p.mes); e.vencs.push(p.vence ?? null);
     porComp.set(p.compromisso_id, e);
   }
   const dividas = [...porComp.values()].sort((a, b) => Number(b.atrasada) - Number(a.atrasada) || b.valor - a.valor);

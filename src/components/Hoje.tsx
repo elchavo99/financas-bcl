@@ -59,7 +59,7 @@ function Resumo({ d, reload, grupos, tetoV, gastoV, frac, dia, dim }: { d: Data;
   const cm = curM(), loc = locacaoDe(d), comp = complementoDe(d);
   const rendas = d.rendas.filter(x => x.ativo && x.garantida);
   const r = C.detalheMes({
-    mes: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps, grupos: gruposTeto(d, cm),
+    mes: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps, grupos: gruposTeto(d, cm), hoje: hoje(),
     rendas: rendas.map(x => ({ id: x.id, valor: Number(x.valor), somaCom: x.id === loc?.id && comp ? [comp.id] : [] })),
   });
   const t = r.totais;
@@ -88,13 +88,14 @@ function Resumo({ d, reload, grupos, tetoV, gastoV, frac, dia, dim }: { d: Data;
         : `Em mãos + a receber − dívidas − orçamento.`}
         {t.aReceber > 0 && semEntrar < 0 && ` Antes dos ${brl(t.aReceber)} entrarem, falta ${brl(-semEntrar)}.`}</span>
     </div>
+    <Agenda d={d} emMaos={t.emMaos} faltas={Object.fromEntries(r.aReceber.map(x => [x.id, x.falta]))} />
     {!aberto && <p className="mut" style={{ margin: "8px 2px 0" }}>Toque num número pra ver de onde vem.</p>}
 
     {aberto === "maos" && <><h2>Dinheiro em mãos · {brl(t.emMaos)}</h2><Saldos d={d} reload={reload} /></>}
 
     {aberto === "receber" && <><h2>A receber · {brl(t.aReceber)}</h2><div className="card">
-      {r.aReceber.length ? r.aReceber.map(x => { const nome = d.rendas.find(y => y.id === x.id)?.nome ?? "Renda"; return <div className="row" key={x.id}>
-        <span>{nome}<br /><span className="mut" style={{ fontSize: 13 }}>{x.id === loc?.id ? `rendeu + complemento: ${brl(x.recebido)} de ${brl(x.esperado)}` : `entrou ${brl(x.recebido)} de ${brl(x.esperado)}`}</span></span>
+      {r.aReceber.length ? r.aReceber.map(x => { const rd = d.rendas.find(y => y.id === x.id), nome = rd?.nome ?? "Renda"; return <div className="row" key={x.id}>
+        <span>{nome}<br /><span className="mut" style={{ fontSize: 13 }}>{x.id === loc?.id ? `rendeu + complemento: ${brl(x.recebido)} de ${brl(x.esperado)}` : `entrou ${brl(x.recebido)} de ${brl(x.esperado)}`}{rd?.dia ? ` · cai dia ${rd.dia}` : " · sem data"}</span></span>
         <b className="num" style={{ color: x.falta ? "var(--ok)" : "var(--mut)" }}>{x.falta ? brl(x.falta) : "Recebido"}</b></div>; })
         : <p className="mut">Nenhuma renda garantida cadastrada.</p>}
       <p className="mut" style={{ margin: "8px 0 0" }}>Só entra aqui renda garantida. Extra e empréstimo só contam quando caem.</p>
@@ -103,7 +104,7 @@ function Resumo({ d, reload, grupos, tetoV, gastoV, frac, dia, dim }: { d: Data;
     {aberto === "pagar" && <><h2>Dívidas a pagar · {brl(t.aPagar)}</h2><div className="card">
       <div className="row"><b>Dívidas e parcelas</b><b className="num">{brl(t.dividas)}</b></div>
       {r.dividas.length ? r.dividas.map(x => <div className="row" key={x.compromissoId} style={{ paddingLeft: 12 }}>
-        <span>{x.credor}{x.descricao ? ` · ${x.descricao}` : ""}<br /><span className="mut" style={{ fontSize: 13 }}>{x.tipo === "parcelado" ? "Parcelado" : x.tipo === "fiado" ? "Fiado" : x.tipo === "emprestimo" ? "Empréstimo" : x.tipo === "acordo" ? "Acordo" : "Pessoa"} · {x.meses.map(mLabel).join(", ")}</span></span>
+        <span>{x.credor}{x.descricao ? ` · ${x.descricao}` : ""}<br /><span className="mut" style={{ fontSize: 13 }}>{x.tipo === "parcelado" ? "Parcelado" : x.tipo === "fiado" ? "Fiado" : x.tipo === "emprestimo" ? "Empréstimo" : x.tipo === "acordo" ? "Acordo" : "Pessoa"} · {x.meses.map((m, i) => x.vencs[i] ? "vence " + dm(x.vencs[i]!) : mLabel(m) + " (sem data)").join(", ")}</span></span>
         <span style={{ textAlign: "right" }}><b className="num">{brl(x.valor)}</b>{x.atrasada && <><br /><span className="over" style={{ fontSize: 12 }}>atrasada</span></>}</span>
       </div>) : <p className="mut" style={{ paddingLeft: 12 }}>Nada vencendo.</p>}
       <div className="row"><b>Contas fixas e poupança</b><b className="num">{brl(t.fixos)}</b></div>
@@ -115,6 +116,33 @@ function Resumo({ d, reload, grupos, tetoV, gastoV, frac, dia, dim }: { d: Data;
 
     {aberto === "orcamento" && <><h2>Orçamento restante · {brl(t.orcamento)}</h2>{grupos}
       <p className="mut" style={{ margin: "6px 2px 0" }}>É o que ainda dá pra gastar dentro dos tetos. Grupo estourado conta zero, não desconta dos outros.</p></>}
+  </>;
+}
+
+// ---------- próximas datas: o que entra e o que vence ----------
+function Agenda({ d, emMaos, faltas }: { d: Data; emMaos: number; faltas: Record<string, number> }) {
+  const h = hoje(), f = new Date(+h.slice(0, 4), +h.slice(5, 7) - 1, +h.slice(8, 10) + 45);
+  const ate = `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, "0")}-${String(f.getDate()).padStart(2, "0")}`;
+  const rendas = d.rendas.filter(x => x.ativo && x.garantida);
+  const { itens, aperto } = C.agenda({
+    hoje: h, ate, emMaos, movs: d.movs, comps: d.comps, ps: d.ps,
+    rendas: rendas.map(x => ({ id: x.id, nome: x.nome.split(" (")[0], dia: x.dia ?? null, valor: Number(x.valor), faltaAtual: faltas[x.id] ?? 0 })),
+  });
+  const semDia = rendas.filter(x => Number(x.valor) > 0 && !x.dia);
+  if (!itens.length && !semDia.length) return null;
+  return <>
+    <h2>Próximas datas</h2>
+    {aperto && <div className="alert">{aperto.atrasada || aperto.data <= h ? "Hoje já não dá" : `Em ${dm(aperto.data)} não vai dar`} pra pagar {aperto.nome}: faltam {brl(-aperto.saldo!)}.</div>}
+    <div className="card">
+      {itens.map(i => <div className="row" key={i.id}>
+        <span><b className="num">{i.semData ? "sem data" : dm(i.data)}</b> · {i.nome}
+          {i.atrasada && <span className="over" style={{ fontSize: 12, marginLeft: 6 }}>{i.tipo === "entra" ? "não entrou ainda" : "atrasada"}</span>}<br />
+          <span className="mut" style={{ fontSize: 13 }}>{i.saldo === null ? "não conta até entrar" : "fica com " + brl(i.saldo)}</span></span>
+        <b className="num" style={{ color: i.tipo === "entra" ? "var(--ok)" : "var(--bad)" }}>{i.tipo === "entra" ? "+" : "−"}{brl(i.valor)}</b>
+      </div>)}
+      {semDia.length > 0 && <p className="mut" style={{ margin: "8px 0 0" }}>Sem dia de recebimento, fora desta conta: {semDia.map(x => x.nome.split(" (")[0]).join(", ")}. Coloca o dia em Orçamento.</p>}
+      <p className="mut" style={{ margin: "8px 0 0" }}>Próximos 45 dias, só renda garantida e dívidas. Mercado, gasolina e contas fixas não estão descontados aqui.</p>
+    </div>
   </>;
 }
 
@@ -230,24 +258,22 @@ function Saldos({ d, reload }: { d: Data; reload: () => void }) {
 
 // ---------- lançar ----------
 function Lancar({ d, reload }: { d: Data; reload: () => void }) {
-  const cm = curM();
   const [modo, setModo] = useState<Modo>("gasto");
   const [valor, setValor] = useState(""), [desc, setDesc] = useState(""), [data, setData] = useState(hoje());
   const [grupo, setGrupo] = useState<string | null>(null);
   const [como, setComo] = useState<string>(d.contas.find(c => c.nome === "Banco")?.id ?? d.contas[0]?.id ?? ""); // id da conta | "parcelado" | "fiado"
-  const [nParc, setNParc] = useState(2), [primeiro, setPrimeiro] = useState(cm), [credor, setCredor] = useState(""), [outro, setOutro] = useState("");
+  const [nParc, setNParc] = useState(2), [primeiro, setPrimeiro] = useState(hoje()), [credor, setCredor] = useState(""), [outro, setOutro] = useState("");
   const [tipoEnt, setTipoEnt] = useState<string>(d.rendas.find(r => r.garantida)?.id ?? "extra"); // renda id | "extra" | "emprestimo"
   const [conta, setConta] = useState<string>(d.contas.find(c => c.nome === "Banco")?.id ?? d.contas[0]?.id ?? "");
   const [destino, setDestino] = useState<string>(d.contas.find(c => c.nome === "Carteira")?.id ?? "");
   const [msg, setMsg] = useState(""), [busy, setBusy] = useState(false);
   const grupos = d.grupos.filter(g => !g.poupanca);
-  const meses = Array.from({ length: 25 }, (_, i) => somaMes(cm, i));
   const cred = credor === "__o" ? outro.trim() : credor;
 
-  async function criarCompromisso(tipo: string, total: number, n: number, mes1: string, extra: Record<string, unknown>) {
+  async function criarCompromisso(tipo: string, total: number, n: number, venc1: string, extra: Record<string, unknown>) {
     const { data: c, error } = await sb.from("compromissos").insert({ household_id: d.hh, tipo, total, criado_por: d.uid, ...extra }).select("id").single();
     if (error || !c) return error ?? new Error("sem id");
-    const rows = C.dividir(total, n).map((v, i) => ({ household_id: d.hh, compromisso_id: c.id, numero: i + 1, mes: somaMes(mes1, i), valor: v }));
+    const rows = C.gerarParcelas(total, n, venc1).map(p => ({ household_id: d.hh, compromisso_id: c.id, ...p }));
     const r = await sb.from("parcelas").insert(rows);
     return r.error;
   }
@@ -255,18 +281,19 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
   async function enviar() {
     const v = cents(valor);
     if (!(v > 0)) return "Coloca o valor.";
+    if (!primeiro) return "Coloca a data de vencimento.";
     const base = { household_id: d.hh, data, descricao: desc.trim() || null, criado_por: d.uid };
     if (modo === "gasto") {
       if (!grupo) return "Escolhe o grupo.";
       if (como === "parcelado") {
         if (nParc < 2) return "Parcelado precisa de 2 parcelas ou mais.";
         const e = await criarCompromisso("parcelado", v, nParc, primeiro, { credor: cred || "Compra parcelada", descricao: desc.trim() || null, grupo_id: grupo });
-        return e ? "Não salvou: " + e.message : `Parcelado em ${nParc}x de ${brl(Math.floor(v / nParc))}, a partir de ${mLabel(primeiro)}.`;
+        return e ? "Não salvou: " + e.message : `Parcelado em ${nParc}x de ${brl(Math.floor(v / nParc))}, a partir de ${dm(primeiro)}.`;
       }
       if (como === "fiado") {
         if (!cred) return "Pra quem ele ficou devendo?";
         const e = await criarCompromisso("fiado", v, 1, primeiro, { credor: cred, descricao: desc.trim() || nomeGrupo(d, grupo), grupo_id: grupo });
-        return e ? "Não salvou: " + e.message : `Gasto lançado e dívida de ${brl(v)} com ${cred} para ${mLabel(primeiro)}.`;
+        return e ? "Não salvou: " + e.message : `Gasto lançado e dívida de ${brl(v)} com ${cred} para ${dm(primeiro)}.`;
       }
       const { error } = await sb.from("movimentos").insert({ ...base, tipo: "gasto", conta_id: como, valor: v, grupo_id: grupo });
       return error ? "Não salvou: " + error.message : `Lançado: ${brl(v)} em ${nomeGrupo(d, grupo)}.`;
@@ -276,7 +303,7 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
         if (!cred) return "Quem emprestou?";
         const { data: c, error } = await sb.from("compromissos").insert({ household_id: d.hh, tipo: "emprestimo", credor: cred, descricao: desc.trim() || "Empréstimo", total: v, criado_por: d.uid }).select("id").single();
         if (error || !c) return "Não salvou: " + (error?.message ?? "");
-        await sb.from("parcelas").insert(C.dividir(v, nParc).map((x, i) => ({ household_id: d.hh, compromisso_id: c.id, numero: i + 1, mes: somaMes(primeiro, i), valor: x })));
+        await sb.from("parcelas").insert(C.gerarParcelas(v, nParc, primeiro).map(p => ({ household_id: d.hh, compromisso_id: c.id, ...p })));
         const r = await sb.from("movimentos").insert({ ...base, tipo: "emprestimo", conta_id: conta, valor: v, compromisso_id: c.id });
         return r.error ? "Não salvou: " + r.error.message : `Entrada de ${brl(v)} e dívida com ${cred} em ${nParc}x.`;
       }
@@ -313,13 +340,13 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
         {Chips({ items: [...d.contas.map(c => [c.id, c.nome] as [string, string]), ["parcelado", "Parcelado"], ["fiado", "Fiado / adiantado"]], val: como, set: setComo, c: "var(--pou)" })}
         {como === "parcelado" && <>
           <div className="grid2"><label className="mut">Parcelas<input type="number" min={2} max={48} value={nParc} onChange={e => setNParc(Math.max(2, +e.target.value || 2))} /></label>
-            <label className="mut">1ª parcela<select value={primeiro} onChange={e => setPrimeiro(e.target.value)}>{meses.map(k => <option key={k} value={k}>{mLabel(k)}</option>)}</select></label></div>
+            <label className="mut">1ª vence em<input type="date" value={primeiro} onChange={e => setPrimeiro(e.target.value)} /></label></div>
           <input placeholder="Loja ou cartão (opcional)" value={credor === "__o" ? "" : credor} onChange={e => setCredor(e.target.value)} maxLength={40} />
           <p className="mut" style={{ margin: 0 }}>Cada parcela conta no teto do grupo no mês dela.</p>
         </>}
         {como === "fiado" && <>
           <p className="mut" style={{ margin: 0 }}>Quem pagou por ele (vira dívida)</p>{CredorPicker()}
-          <label className="mut">Começa a pagar em<select value={primeiro} onChange={e => setPrimeiro(e.target.value)}>{meses.map(k => <option key={k} value={k}>{mLabel(k)}</option>)}</select></label>
+          <label className="mut">Vence em<input type="date" value={primeiro} onChange={e => setPrimeiro(e.target.value)} /></label>
         </>}
       </>}
 
@@ -329,7 +356,7 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
         {tipoEnt === "emprestimo" && <>
           <p className="mut" style={{ margin: 0 }}>Quem emprestou (vira dívida)</p>{CredorPicker()}
           <div className="grid2"><label className="mut">Parcelas<input type="number" min={1} max={48} value={nParc} onChange={e => setNParc(Math.max(1, +e.target.value || 1))} /></label>
-            <label className="mut">1ª parcela<select value={primeiro} onChange={e => setPrimeiro(e.target.value)}>{meses.map(k => <option key={k} value={k}>{mLabel(k)}</option>)}</select></label></div>
+            <label className="mut">1ª vence em<input type="date" value={primeiro} onChange={e => setPrimeiro(e.target.value)} /></label></div>
         </>}
         <p className="mut" style={{ margin: 0 }}>Entrou em</p>
         {Chips({ items: d.contas.map(c => [c.id, c.nome] as [string, string]), val: conta, set: setConta, c: "var(--pou)" })}

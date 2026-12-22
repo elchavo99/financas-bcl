@@ -12,7 +12,7 @@ export default function Orcamento({ d, reload }: { d: Data; reload: () => void }
     <input key={v} type="text" inputMode="decimal" defaultValue={toInput(v)} style={{ width: 110, textAlign: "right" }}
       onBlur={e => { const c = cents(e.target.value); if (c !== v) onSave(c); }} />;
   const tetoTotal = d.grupos.reduce((a, g) => a + tetoEm(d.tetos, g.id, cm), 0);
-  const acordo = d.comps.find(c => c.tipo === "acordo");
+  const acordos = d.comps.filter(c => c.tipo === "acordo"), acordo = acordos.find(c => C.restanteCompromisso(c, d.ps, d.movs) > 0) ?? acordos[0];
   const parcAcordo = acordo ? d.ps.filter(p => p.compromisso_id === acordo.id && p.mes === cm).reduce((a, p) => a + p.valor, 0) : 0;
   const saldo = rendaGarantida(d) - tetoTotal - parcAcordo;
   const [nova, setNova] = useState(""), [novaTipo, setNovaTipo] = useState("banco"), [novaSaldo, setNovaSaldo] = useState("");
@@ -25,7 +25,15 @@ export default function Orcamento({ d, reload }: { d: Data; reload: () => void }
       <h2>Renda esperada por mês</h2>
       <div className="card">{d.rendas.map(r => <div className="row" key={r.id}>
         <span><b>{r.nome}</b><br /><button className="chip" style={{ minHeight: 28, fontSize: 12, ["--c" as any]: r.garantida ? "var(--ok)" : "var(--mut)" }}
-          onClick={async () => done((await sb.from("rendas").update({ garantida: !r.garantida }).eq("id", r.id)).error)}>{r.garantida ? "Paga as contas" : "Fora do orçamento"}</button></span>
+          onClick={async () => done((await sb.from("rendas").update({ garantida: !r.garantida }).eq("id", r.id)).error)}>{r.garantida ? "Paga as contas" : "Fora do orçamento"}</button>
+          <label className="mut" style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13, marginTop: 6 }}>Cai no dia
+            <input key={r.dia ?? ""} type="number" inputMode="numeric" min={1} max={31} placeholder="—" defaultValue={r.dia ?? ""} style={{ width: 64, textAlign: "center" }} aria-label={"Dia em que cai " + r.nome}
+              onBlur={async e => {
+                const t = e.target.value.trim(), dia = t ? Math.round(+t) : null;
+                if (dia === (r.dia ?? null)) return;
+                if (dia !== null && !(dia >= 1 && dia <= 31)) { setMsg("O dia vai de 1 a 31."); e.target.value = r.dia ?? ""; return; }
+                done((await sb.from("rendas").update({ dia }).eq("id", r.id)).error);
+              }} /></label></span>
         {money(Number(r.valor), async c => done((await sb.from("rendas").update({ valor: c }).eq("id", r.id)).error))}
       </div>)}</div>
       <p className="mut">O que entrou de verdade se lança em Hoje → Entrada.</p>

@@ -157,3 +157,34 @@ describe("detalheMes", () => {
     expect(r.totais.sobra).toBe(r.totais.emMaos + 150000 - 27000 - 20000);
   });
 });
+
+describe("datas", () => {
+  const comp = (id: string, total: number): C.Compromisso => ({ id, tipo: "pessoa", credor: id, total });
+  it("parcelas mantêm o dia e respeitam mês curto", () => {
+    const p = C.gerarParcelas(10000, 3, "2026-12-31");
+    expect(p.map(x => x.vence)).toEqual(["2026-12-31", "2027-01-31", "2027-02-28"]);
+    expect(p.map(x => x.mes)).toEqual(["2026-12", "2027-01", "2027-02"]);
+    expect(p.reduce((a, x) => a + x.valor, 0)).toBe(10000);
+  });
+  it("avisa quando a dívida vence antes do salário", () => {
+    const r = C.agenda({
+      hoje: "2026-12-22", ate: "2027-01-31", emMaos: 10000, movs: [], comps: [comp("Mãe", 30000)],
+      ps: [{ id: "p", compromisso_id: "Mãe", numero: 1, mes: "2027-01", vence: "2027-01-05", valor: 30000 }],
+      rendas: [{ id: "s", nome: "Salário", dia: 10, valor: 200000, faltaAtual: 0 }],
+    });
+    expect(r.itens.map(i => i.saldo)).toEqual([-20000, 180000]);
+    expect(r.aperto?.nome).toBe("Mãe");
+  });
+  it("renda atrasada não conta; dívida atrasada conta hoje; paga some", () => {
+    const pago: C.Mov = { id: "m", tipo: "pagamento", conta_id: null, valor: 500, data: "2026-12-10", mes: "2026-12", parcela_id: "b" };
+    const r = C.agenda({
+      hoje: "2026-12-22", ate: "2026-12-31", emMaos: 5000, movs: [pago], comps: [comp("A", 1000), comp("B", 500)],
+      ps: [{ id: "a", compromisso_id: "A", numero: 1, mes: "2026-12", vence: "2026-12-20", valor: 1000 }, { id: "b", compromisso_id: "B", numero: 1, mes: "2026-12", vence: "2026-12-10", valor: 500 }],
+      rendas: [{ id: "s", nome: "Salário", dia: 10, valor: 9000, faltaAtual: 9000 }],
+    });
+    expect(r.itens).toHaveLength(2);
+    expect(r.itens.find(i => i.tipo === "entra")?.saldo).toBeNull();
+    expect(r.itens.find(i => i.tipo === "sai")).toMatchObject({ saldo: 4000, atrasada: true });
+    expect(r.aperto).toBeNull();
+  });
+});
