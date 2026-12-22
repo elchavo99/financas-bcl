@@ -125,12 +125,15 @@ function Agenda({ d, emMaos, faltas }: { d: Data; emMaos: number; faltas: Record
   const h = hoje(), f = new Date(+h.slice(0, 4), +h.slice(5, 7) - 1, +h.slice(8, 10) + 45);
   const ate = `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, "0")}-${String(f.getDate()).padStart(2, "0")}`;
   const rendas = d.rendas.filter(x => x.ativo && x.garantida);
+  const fixas = d.grupos.filter(g => g.fixo || g.poupanca);
   const { itens, aperto } = C.agenda({
     hoje: h, ate, emMaos, movs: d.movs, comps: d.comps, ps: d.ps,
     rendas: rendas.map(x => ({ id: x.id, nome: x.nome.split(" (")[0], dia: x.dia ?? null, valor: Number(x.valor), faltaAtual: faltas[x.id] ?? 0 })),
+    fixas: fixas.map(g => ({ id: g.id, nome: g.nome, dia: g.dia ?? null, teto: (m: string) => tetoEm(d.tetos, g.id, m) })),
   });
   const semDia = rendas.filter(x => Number(x.valor) > 0 && !x.dia);
-  if (!itens.length && !semDia.length) return null;
+  const fixasSemDia = fixas.filter(g => !g.dia && tetoEm(d.tetos, g.id, curM()) > 0);
+  if (!itens.length && !semDia.length && !fixasSemDia.length) return null;
   return <>
     <h2>Próximas datas</h2>
     {aperto && <div className="alert">{aperto.atrasada || aperto.data <= h ? "Hoje já não dá" : `Em ${dm(aperto.data)} não vai dar`} pra pagar {aperto.nome}: faltam {brl(-aperto.saldo!)}.</div>}
@@ -142,7 +145,8 @@ function Agenda({ d, emMaos, faltas }: { d: Data; emMaos: number; faltas: Record
         <b className="num" style={{ color: i.tipo === "entra" ? "var(--ok)" : "var(--bad)" }}>{i.tipo === "entra" ? "+" : "−"}{brl(i.valor)}</b>
       </div>)}
       {semDia.length > 0 && <p className="mut" style={{ margin: "8px 0 0" }}>Sem dia de recebimento, fora desta conta: {semDia.map(x => x.nome.split(" (")[0]).join(", ")}. Coloca o dia em Orçamento.</p>}
-      <p className="mut" style={{ margin: "8px 0 0" }}>Próximos 45 dias, só renda garantida e dívidas. Mercado, gasolina e contas fixas não estão descontados aqui.</p>
+      {fixasSemDia.length > 0 && <p className="mut" style={{ margin: "8px 0 0" }}>Contas fixas sem dia de vencimento, fora desta conta: {fixasSemDia.map(g => g.nome).join(", ")}. Coloca o dia em Orçamento.</p>}
+      <p className="mut" style={{ margin: "8px 0 0" }}>Próximos 45 dias: renda garantida, dívidas e contas fixas. Mercado, gasolina e outros gastos do dia a dia não estão descontados aqui.</p>
     </div>
   </>;
 }
@@ -383,8 +387,10 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
 function FixoRow({ d, reload, s, mes }: { d: Data; reload: () => void; s: { g: any; teto: number; gasto: number }; mes: string }) {
   const [busy, setBusy] = useState(false);
   const banco = d.contas.find(c => c.nome === "Banco")?.id ?? d.contas[0]?.id;
+  const venc = s.g.dia ? C.diaNoMes(mes, s.g.dia) : null;
   return <div className="row">
-    <span><b>{s.g.nome}</b><br /><span className="mut">{brl(s.teto)} por mês</span></span>
+    <span><b>{s.g.nome}</b><br /><span className="mut">{brl(s.teto)} por mês · {venc ? `${s.g.poupanca ? "guardar em" : "vence em"} ${dm(venc)}` : "sem data"}</span>
+      {venc && venc < hoje() && !(s.gasto > 0) && <><br /><span className="over" style={{ fontSize: 12 }}>atrasada</span></>}</span>
     {s.gasto > 0 ? <b style={{ color: "var(--ok)" }}>{s.g.poupanca ? "Guardado" : "Pago"} {brl(s.gasto)}</b>
       : <button className="btn sm" disabled={busy} onClick={async () => {
         setBusy(true);

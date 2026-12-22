@@ -1,6 +1,7 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import { sb } from "@/lib/sb";
+import CampoDia from "@/components/CampoDia";
 import * as C from "@/lib/caixa";
 import { type Data, type Row, brl, cents, curM, hoje, mLabel, toInput, tetoEm, rendaGarantida } from "@/lib/ui";
 
@@ -26,20 +27,14 @@ export default function Orcamento({ d, reload }: { d: Data; reload: () => void }
       <div className="card">{d.rendas.map(r => <div className="row" key={r.id}>
         <span><b>{r.nome}</b><br /><button className="chip" style={{ minHeight: 28, fontSize: 12, ["--c" as any]: r.garantida ? "var(--ok)" : "var(--mut)" }}
           onClick={async () => done((await sb.from("rendas").update({ garantida: !r.garantida }).eq("id", r.id)).error)}>{r.garantida ? "Paga as contas" : "Fora do orçamento"}</button>
-          <label className="mut" style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13, marginTop: 6 }}>Cai no dia
-            <input key={r.dia ?? ""} type="number" inputMode="numeric" min={1} max={31} placeholder="—" defaultValue={r.dia ?? ""} style={{ width: 64, textAlign: "center" }} aria-label={"Dia em que cai " + r.nome}
-              onBlur={async e => {
-                const t = e.target.value.trim(), dia = t ? Math.round(+t) : null;
-                if (dia === (r.dia ?? null)) return;
-                if (dia !== null && !(dia >= 1 && dia <= 31)) { setMsg("O dia vai de 1 a 31."); e.target.value = r.dia ?? ""; return; }
-                done((await sb.from("rendas").update({ dia }).eq("id", r.id)).error);
-              }} /></label></span>
+          <CampoDia texto="Cai no dia" nome={r.nome} dia={r.dia ?? null} onErro={setMsg}
+            onSave={async dia => done((await sb.from("rendas").update({ dia }).eq("id", r.id)).error)} /></span>
         {money(Number(r.valor), async c => done((await sb.from("rendas").update({ valor: c }).eq("id", r.id)).error))}
       </div>)}</div>
       <p className="mut">O que entrou de verdade se lança em Hoje → Entrada.</p>
 
       <h2>Tetos por grupo (valem a partir de {mLabel(cm)})</h2>
-      <div className="card">{d.grupos.map(g => <GrupoRow key={g.id} d={d} g={g} reload={reload} done={done}
+      <div className="card">{d.grupos.map(g => <GrupoRow key={g.id} d={d} g={g} reload={reload} done={done} onErro={setMsg}
         teto={money(tetoEm(d.tetos, g.id, cm), async c => done((await sb.from("tetos").upsert({ grupo_id: g.id, desde: cm, valor: c })).error))} />)}
         <div className="row"><b>Total</b><b className="num">{brl(tetoTotal)}</b></div>
       </div>
@@ -96,7 +91,7 @@ export default function Orcamento({ d, reload }: { d: Data; reload: () => void }
 // ---------- grupos: renomear, mudar tipo, remover, criar ----------
 const TIPOS: [string, string][] = [["essencial", "Essencial"], ["escolha", "Escolha"]];
 
-function GrupoRow({ d, g, reload, done, teto }: { d: Data; g: Row; reload: () => void; done: (e: any) => void; teto: ReactNode }) {
+function GrupoRow({ d, g, reload, done, onErro, teto }: { d: Data; g: Row; reload: () => void; done: (e: any) => void; onErro: (m: string) => void; teto: ReactNode }) {
   const [aberto, setAberto] = useState(false), [nome, setNome] = useState<string>(g.nome), [sure, setSure] = useState(false);
   // Grupo que já tem gasto ou dívida de compra só é arquivado (os meses antigos continuam inteiros); sem uso, apaga de vez.
   const usado = d.movs.some(m => m.grupo_id === g.id) || d.comps.some(c => c.grupo_id === g.id);
@@ -104,7 +99,8 @@ function GrupoRow({ d, g, reload, done, teto }: { d: Data; g: Row; reload: () =>
   const salvar = async (campos: Record<string, unknown>) => { const { error } = await sb.from("grupos").update(campos).eq("id", g.id); done(error); return !error; };
   return <>
     <div className="row">
-      <span><b>{g.nome}</b><br /><span className="mut" style={{ fontSize: 13 }}>{g.poupanca ? "poupança" : g.tipo}{g.fixo && !g.poupanca ? " · fixo" : ""}</span></span>
+      <span><b>{g.nome}</b><br /><span className="mut" style={{ fontSize: 13 }}>{g.poupanca ? "poupança" : g.tipo}{g.fixo && !g.poupanca ? " · fixo" : ""}</span>
+        {(g.fixo || g.poupanca) && <CampoDia texto={g.poupanca ? "Guardar no dia" : "Vence no dia"} nome={g.nome} dia={g.dia ?? null} onErro={onErro} onSave={dia => { salvar({ dia }); }} />}</span>
       <span style={{ display: "flex", gap: 8, alignItems: "center" }}>{teto}
         <button className="btn sm" aria-label={"Editar grupo " + g.nome} aria-expanded={aberto} onClick={() => { setAberto(!aberto); setSure(false); setNome(g.nome); }}>✎</button></span>
     </div>
@@ -116,7 +112,7 @@ function GrupoRow({ d, g, reload, done, teto }: { d: Data; g: Row; reload: () =>
       {!g.poupanca && <>
         <div className="chips">{TIPOS.map(([k, l]) => <button type="button" key={k} className={"chip" + (g.tipo === k ? " on" : "")} style={{ ["--c" as any]: k === "essencial" ? "var(--ok)" : "var(--esc)" }} onClick={() => g.tipo !== k && salvar({ tipo: k })}>{l}</button>)}
           <button type="button" className={"chip" + (g.fixo ? " on" : "")} style={{ ["--c" as any]: "var(--pou)" }} onClick={() => salvar({ fixo: !g.fixo })}>Conta fixa</button></div>
-        <p className="mut" style={{ margin: 0, fontSize: 13 }}>Conta fixa aparece em “Contas fixas e poupança” na Hoje, com botão de marcar pago.</p>
+        <p className="mut" style={{ margin: 0, fontSize: 13 }}>Conta fixa aparece em “Contas fixas e poupança” na Hoje, com botão de marcar pago. O dia do vencimento fica embaixo do nome do grupo.</p>
         <p className="mut" style={{ margin: 0, fontSize: 13 }}>{usado ? "Remover tira o grupo da lista e do orçamento. Os gastos antigos continuam no Histórico." : "Nunca teve gasto: remover apaga o grupo de vez."}{tetoAtual > 0 ? ` O teto de ${brl(tetoAtual)} sai do orçamento.` : ""}</p>
         <div><button className={"btn sm" + (sure ? " pri" : "")} onClick={async () => {
           if (!sure) { setSure(true); setTimeout(() => setSure(false), 4000); return; }

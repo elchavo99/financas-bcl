@@ -55,11 +55,12 @@ export interface ItemAgenda { id: string; tipo: "entra" | "sai"; nome: string; d
 /**
  * Parte do dinheiro em mãos e soma/desconta por data. Renda atrasada aparece, mas não conta (saldo null).
  * Dívida atrasada ou sem data (do mês ou antes) conta como se fosse hoje. Dívida sem data de mês futuro: dia 1º.
- * No mesmo dia, a dívida sai antes da renda entrar. Não inclui gastos do dia a dia nem contas fixas.
+ * No mesmo dia, o que sai vem antes do que entra. Conta fixa sem dia fica de fora. Não inclui gastos do dia a dia.
  */
 export function agenda(o: {
   hoje: string; ate: string; emMaos: number; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
   rendas: { id: string; nome: string; dia: number | null; valor: number; faltaAtual: number }[];
+  fixas?: { id: string; nome: string; dia: number | null; teto: (mes: Mes) => number }[];
 }): { itens: ItemAgenda[]; aperto: ItemAgenda | null } {
   const mesAtual = o.hoje.slice(0, 7), itens: ItemAgenda[] = [];
   for (const r of o.rendas) {
@@ -67,6 +68,14 @@ export function agenda(o: {
     for (const mes of mesesEntre(mesAtual, o.ate.slice(0, 7))) {
       const valor = mes === mesAtual ? r.faltaAtual : r.valor, data = diaNoMes(mes, r.dia);
       if (valor > 0 && data <= o.ate) itens.push({ id: r.id + mes, tipo: "entra", nome: r.nome, data, valor, atrasada: data < o.hoje, semData: false, saldo: null });
+    }
+  }
+  for (const mes of mesesEntre(mesAtual, o.ate.slice(0, 7))) {
+    const gasto = gastoGrupos(mes, o.movs, o.comps, o.ps);
+    for (const g of o.fixas ?? []) {
+      if (!g.dia) continue;
+      const valor = g.teto(mes) - (gasto[g.id] ?? 0), data = diaNoMes(mes, g.dia);
+      if (valor > 0 && data <= o.ate) itens.push({ id: g.id + mes, tipo: "sai", nome: g.nome, data, valor, atrasada: data < o.hoje, semData: false, saldo: null });
     }
   }
   for (const p of o.ps) {

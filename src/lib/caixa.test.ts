@@ -175,6 +175,14 @@ describe("datas", () => {
     expect(r.itens.map(i => i.saldo)).toEqual([-20000, 180000]);
     expect(r.aperto?.nome).toBe("Mãe");
   });
+  it("conta fixa entra no dia dela, desconta o que já foi pago e ignora a sem data", () => {
+    const r = C.agenda({
+      hoje: "2026-12-22", ate: "2027-01-31", emMaos: 50000, comps: [], ps: [], rendas: [],
+      movs: [mv({ grupo_id: "cel", valor: 7000, data: "2026-12-11", mes: "2026-12" })],
+      fixas: [{ id: "cel", nome: "Celular", dia: 10, teto: () => 7000 }, { id: "aca", nome: "Academia", dia: 28, teto: () => 20000 }, { id: "net", nome: "Internet", dia: null, teto: () => 4000 }],
+    });
+    expect(r.itens.map(i => [i.nome, i.data, i.saldo])).toEqual([["Academia", "2026-12-28", 30000], ["Celular", "2027-01-10", 23000], ["Academia", "2027-01-28", 3000]]);
+  });
   it("renda atrasada não conta; dívida atrasada conta hoje; paga some", () => {
     const pago: C.Mov = { id: "m", tipo: "pagamento", conta_id: null, valor: 500, data: "2026-12-10", mes: "2026-12", parcela_id: "b" };
     const r = C.agenda({
