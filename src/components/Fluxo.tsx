@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as C from "@/lib/caixa";
 import { somaMes } from "@/lib/engine";
-import { type Data, brl, brlK, curM, mLabel, dm, gruposTeto, rendaGarantida, valorRenda, locacaoDe, seguroDe, nomeGrupo, nomeConta } from "@/lib/ui";
+import { type Data, brl, brlK, curM, mLabel, dm, gruposTeto, rendaGarantida, valorRenda, locacaoDe, nomeGrupo, nomeConta } from "@/lib/ui";
 import { Quitacao } from "./Dividas";
 import CabeNoDinheiro from "./CabeNoDinheiro";
 import { complementoDe } from "./Hoje";
@@ -23,14 +23,16 @@ export default function Fluxo({ d, reload }: { d: Data; reload: () => void }) {
       rendas: d.rendas.filter(x => x.ativo && x.garantida).map(x => ({ id: x.id, valor: valorRenda(d, x, cm), somaCom: x.id === loc?.id && comp ? [comp.id] : [] })) });
     const ano = somaMes(cm, 12);
     const info = new Map(d.grupos.map(g => [g.id, g]));
+    // a projeção nunca conta com o seguro da locação: mostra a falta inteira de cada mês
     const plano = C.planoOrcamento({ fim: fim > ano ? fim : ano, mesAtual: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps,
-      grupos: gruposTeto(d, cm).map(g => ({ ...g, nome: info.get(g.id)?.nome ?? "", tipo: info.get(g.id)?.tipo ?? "escolha" })), rendaGarantida: m => rendaGarantida(d, m), faltaEntrar: t.totais.aReceber, seguro: seguroDe(d) });
+      grupos: gruposTeto(d, cm).map(g => ({ ...g, nome: info.get(g.id)?.nome ?? "", tipo: info.get(g.id)?.tipo ?? "escolha" })), rendaGarantida: m => rendaGarantida(d, m), faltaEntrar: t.totais.aReceber });
     return { plano, faltaEntrar: t.totais.aReceber, faltas: Object.fromEntries(t.aReceber.map(x => [x.id, x.falta])) as Record<string, number> };
   }, [d, fim, cm]);
+  // meses futuros: resultado do próprio mês, supondo que os anteriores fecharam (sem empilhar a falta de um no outro)
   const linhas = useMemo(() => C.fluxoCaixa({
     inicio, fim, mesAtual: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps,
     grupos: gruposTeto(d, cm), rendaGarantida: m => rendaGarantida(d, m), faltaEntrar,
-  }), [d, inicio, fim, cm, faltaEntrar]);
+  }).map(l => { const p = l.mes > cm ? plano.find(x => x.mes === l.mes) : undefined; return p ? { ...l, acumulado: p.disponivel - p.orcamento } : l; }), [d, inicio, fim, cm, faltaEntrar, plano]);
   const aperto = plano.find(p => p.cortar > 0 || p.falta > 0);
   const irPara = (m: string) => { setSel(m); if (m < inicio || m > fim) setPreset("frente12"); };
   const L = linhas.find(l => l.mes === sel) ?? linhas[0];
@@ -40,7 +42,7 @@ export default function Fluxo({ d, reload }: { d: Data; reload: () => void }) {
     <>
       <p className="mut" style={{ margin: 0 }}>{L.real ? `Dinheiro em mãos no fim de ${mLabel(L.mes)}` : `No fim de ${mLabel(L.mes)}, se gastar todo o orçamento`}</p>
       <h1 className="num" style={{ color: L.acumulado < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(L.acumulado)}</h1>
-      {aperto && <div className="alert">Em {mLabel(aperto.mes)} só dá pra usar {brl(aperto.pode)} dos {brl(aperto.orcamento)} do orçamento. {aperto.falta > 0 ? `Faltam ${brl(aperto.falta)} até pras dívidas e contas fixas.` : `Os outros ${brl(aperto.cortar)} não são dívida, mas não dá pra gastar.`} Ou economiza, ou consegue de extra{aperto.seguroLimite > 0 ? ", ou usa o seguro (vira dívida)" : ""}.
+      {aperto && <div className="alert">Em {mLabel(aperto.mes)} só dá pra usar {brl(aperto.pode)} dos {brl(aperto.orcamento)} do orçamento. {aperto.falta > 0 ? `Faltam ${brl(aperto.falta)} até pras dívidas e contas fixas.` : `Os outros ${brl(aperto.cortar)} não são dívida, mas não dá pra gastar.`} Ou economiza, ou consegue de extra.
         {L.mes !== aperto.mes && <><br /><button type="button" onClick={() => irPara(aperto.mes)} style={{ font: "inherit", color: "inherit", background: "none", border: 0, padding: "6px 0 0", textDecoration: "underline", cursor: "pointer" }}>Ver o que fazer</button></>}</div>}
       <CabeNoDinheiro d={d} plano={plano} mes={L.mes} faltas={faltas} onMes={irPara} reload={reload} />
 

@@ -14,9 +14,7 @@ export default function CabeNoDinheiro({ d, plano, mes, faltas, onMes, reload }:
   const abrir = (m: string) => { onMes(m); setTimeout(() => ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); };
   const rs = (c: number) => { const v = Math.round(c / 100); return (v < 0 ? "−" : "") + Math.abs(v).toLocaleString("pt-BR"); };
   const soma = (f: (x: C.PlanoMes) => number) => plano.reduce((a, x) => a + f(x), 0);
-  const ultimo = plano[plano.length - 1];
   const vermelhos = plano.filter(x => x.disponivel < x.orcamento);
-  const totalExtra = plano.reduce((a, x) => a + Math.max(0, x.orcamento - x.disponivel), 0);
   return <>
     <h2>Projeção: {mLabel(plano[0].mes)} a {mLabel(plano[plano.length - 1].mes)}</h2>
     <p className="mut" style={{ margin: "0 0 8px" }}>Toque num mês pra ver como ele foi montado.</p>
@@ -29,22 +27,10 @@ export default function CabeNoDinheiro({ d, plano, mes, faltas, onMes, reload }:
         <td className="fim" style={{ color: u < 0 ? "var(--bad)" : "var(--ok)" }}>{rs(u)}</td></tr>; })}
         <tr className="tot"><td>Total</td><td /><td>{rs(soma(x => x.entra))}</td><td>{rs(-soma(x => x.dividas))}</td><td>{rs(-soma(x => x.fixos))}</td><td /><td>{rs(-soma(x => x.orcamento))}</td><td /></tr></tbody>
     </table></div>
-    <p style={{ margin: "10px 2px 0", fontWeight: 600 }}>{totalExtra
-      ? <>Falta dinheiro em {vermelhos.length} de {plano.length} meses: <span className="over num">{brl(totalExtra)}</span> no total.</>
-      : <>O dinheiro cobre tudo nos {plano.length} meses.</>}</p>
-    <p className="mut" style={{ marginTop: 4 }}>Valores em reais, sem os centavos. “Sobra antes” é depois de dívidas, contas fixas e poupança, sem gastar o orçamento do dia a dia. Cada mês supõe que o anterior fechou: ou economizou, ou entrou o extra.</p>
-    {plano.some(x => x.seguroLimite > 0) && <>
-      <h2>Se usar o seguro da locação</h2>
-      <div className="scroll card" style={{ padding: 0 }}><table className="plano">
-        <thead><tr><th>Mês</th><th>Falta</th><th>Seguro cobre</th><th>Ainda falta</th><th>Dívida do seguro</th></tr></thead>
-        <tbody>{plano.map(x => { const f = Math.max(0, x.orcamento - x.disponivel); return <tr key={x.mes} className={x.mes === mes ? "on" : ""} onClick={() => abrir(x.mes)}>
-          <td>{mLabel(x.mes)}</td><td>{f ? rs(f) : "—"}</td><td style={{ color: "var(--esc)" }}>{x.seguro ? rs(x.seguro) : "—"}</td>
-          <td className={x.aindaFalta ? "over" : ""}>{x.aindaFalta ? rs(x.aindaFalta) : "—"}</td><td className="fim">{rs(x.seguroDeve)}</td></tr>; })}</tbody>
-      </table></div>
-      <p style={{ margin: "10px 2px 0", fontWeight: 600 }}>{ultimo.seguroDeve > 0
-        ? <>Usando o seguro sempre que falta, em {mLabel(ultimo.mes)} ele deve <span className="over num">{brl(ultimo.seguroDeve)}</span> a mais pro Rodrigo.</>
-        : <>O seguro fica todo devolvido até {mLabel(ultimo.mes)}.</>}</p>
-      <p className="mut" style={{ marginTop: 4 }}>O seguro é opcional: economizou ou entrou extra, não usa. Quando um mês sobra, a sobra devolve o seguro primeiro. O limite cai conforme a locação rende.</p></>}
+    <p style={{ margin: "10px 2px 0", fontWeight: 600 }}>{vermelhos.length
+      ? "O que aparece em “falta” não é dívida nova: é o que precisa economizar ou conseguir por fora naquele mês."
+      : `O dinheiro cobre tudo nos ${plano.length} meses.`}</p>
+    <p className="mut" style={{ marginTop: 4 }}>Valores em reais, sem os centavos. “Sobra antes” é depois de dívidas, contas fixas e poupança, sem gastar o orçamento do dia a dia. Cada mês supõe que o anterior fechou: ou economizou, ou entrou o extra. O seguro da locação não está somado.</p>
     <div ref={ref} style={{ scrollMarginTop: 8 }}>{p && <Mes d={d} p={p} faltas={faltas} ant={plano[i - 1]?.mes} prox={plano[i + 1]?.mes} onMes={onMes} reload={reload} />}</div>
   </>;
 }
@@ -96,9 +82,7 @@ function Mes({ d, p, faltas, ant, prox, onMes, reload }: { d: Data; p: C.PlanoMe
       <div className="tile"><span className="mut">Sobra sem usar o orçamento</span><b className="num" style={{ color: p.disponivel < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(p.disponivel)}</b></div>
       <div className="tile"><span className="mut">Fica se usar o orçamento</span><b className="num" style={{ color: usando < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(usando)}</b></div>
     </div>
-    {extra > 0 && <div className="card" style={{ marginTop: 8 }}><div className="row"><span><b>Extra pra conseguir</b><br /><span className="mut" style={{ fontSize: 13 }}>com betoneira ou freela, além do que já está previsto</span></span><b className="num" style={{ fontSize: 22, color: "var(--esc)" }}>{brl(extra)}</b></div>
-      {p.seguroLimite > 0 && <><div className="row"><span>Se não conseguir, o seguro cobre<br /><span className="mut" style={{ fontSize: 13 }}>até {brl(p.seguroLimite)} neste mês; vira dívida com o Rodrigo</span></span><b className="num">{brl(p.seguro)}</b></div>
-        <div className="row"><span>Ainda falta com o seguro</span><b className="num" style={{ color: p.aindaFalta ? "var(--bad)" : "var(--ok)" }}>{brl(p.aindaFalta)}</b></div></>}</div>}
+    {extra > 0 && <div className="card" style={{ marginTop: 8 }}><div className="row"><span><b>Extra pra conseguir</b><br /><span className="mut" style={{ fontSize: 13 }}>com betoneira ou freela, além do que já está previsto. O seguro não está somado</span></span><b className="num" style={{ fontSize: 22, color: "var(--esc)" }}>{brl(extra)}</b></div></div>}
 
     <h2>Como {mLabel(p.mes)} foi montado</h2>
     <div className="card"><div className="row"><b>{p.atual ? "Tem em mãos hoje" : "Começa o mês com"}</b><b className="num" style={{ color: p.inicio < 0 ? "var(--bad)" : undefined }}>{brl(p.inicio)}</b></div></div>
