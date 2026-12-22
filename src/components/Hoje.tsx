@@ -41,8 +41,9 @@ export default function Hoje({ d, reload }: { d: Data; reload: () => void }) {
 
       <h2>Contas fixas e poupança</h2>
       <div className="card">
-        {fixos.filter(s => s.teto > 0 || s.gasto > 0).map(s => <FixoRow key={s.g.id} d={d} reload={reload} s={s} mes={mes} />)}
+        {fixos.filter(s => s.teto > 0 || s.gasto > 0).map(s => <FixoRow key={s.g.id + mes} d={d} reload={reload} s={s} mes={mes} />)}
       </div>
+      {mes === cm && <NovaContaFixa d={d} reload={reload} />}
 
       <p className="mut" style={{ marginTop: 16 }}>O extrato do mês fica na aba Fluxo.</p>
       <p style={{ marginTop: 30 }}><button className="btn sm" onClick={() => sb.auth.signOut()}>Sair</button></p>
@@ -385,17 +386,79 @@ function Lancar({ d, reload }: { d: Data; reload: () => void }) {
 
 // ---------- conta fixa ----------
 function FixoRow({ d, reload, s, mes }: { d: Data; reload: () => void; s: { g: any; teto: number; gasto: number }; mes: string }) {
-  const [busy, setBusy] = useState(false);
-  const banco = d.contas.find(c => c.nome === "Banco")?.id ?? d.contas[0]?.id;
-  const venc = s.g.dia ? C.diaNoMes(mes, s.g.dia) : null;
-  return <div className="row">
-    <span><b>{s.g.nome}</b><br /><span className="mut">{brl(s.teto)} por mês · {venc ? `${s.g.poupanca ? "guardar em" : "vence em"} ${dm(venc)}` : "sem data"}</span>
-      {venc && venc < hoje() && !(s.gasto > 0) && <><br /><span className="over" style={{ fontSize: 12 }}>atrasada</span></>}</span>
-    {s.gasto > 0 ? <b style={{ color: "var(--ok)" }}>{s.g.poupanca ? "Guardado" : "Pago"} {brl(s.gasto)}</b>
-      : <button className="btn sm" disabled={busy} onClick={async () => {
-        setBusy(true);
-        await sb.from("movimentos").insert({ household_id: d.hh, tipo: "gasto", conta_id: banco, valor: s.teto, grupo_id: s.g.id, data: mes === curM() ? hoje() : mes + "-01", criado_por: d.uid });
-        reload();
-      }}>{s.g.poupanca ? "Marcar guardado" : "Marcar pago"}</button>}
+  const falta = Math.max(0, s.teto - s.gasto), venc = s.g.dia ? C.diaNoMes(mes, s.g.dia) : null, poup = !!s.g.poupanca;
+  const [aberto, setAberto] = useState(false), [valor, setValor] = useState(""), [data, setData] = useState(""), [conta, setConta] = useState("");
+  const [msg, setMsg] = useState(""), [busy, setBusy] = useState(false), [apagar, setApagar] = useState<string | null>(null);
+  const pagos = d.movs.filter(m => m.tipo === "gasto" && m.grupo_id === s.g.id && m.mes === mes).sort((a, b) => a.data.localeCompare(b.data));
+  const abrir = () => { setValor(toInput(falta)); setData(mes === curM() ? hoje() : venc ?? C.diaNoMes(mes, 31)); setConta(d.contas.length === 1 ? d.contas[0].id : ""); setMsg(""); setAberto(true); };
+  async function salvar() {
+    const v = cents(valor);
+    if (!(v > 0)) { setMsg("Coloca o valor."); return; }
+    if (!data) { setMsg("Coloca a data (dd/mm/aaaa)."); return; }
+    if (data > hoje()) { setMsg("Essa data ainda não chegou. Lança quando pagar."); return; }
+    if (!conta) { setMsg("Escolhe de qual conta saiu."); return; }
+    setBusy(true);
+    const { error } = await sb.from("movimentos").insert({ household_id: d.hh, tipo: "gasto", conta_id: conta, valor: v, grupo_id: s.g.id, data, descricao: s.g.nome, criado_por: d.uid });
+    setBusy(false);
+    if (error) { setMsg("Não salvou: " + error.message); return; }
+    setAberto(false); reload();
+  }
+  return <div style={{ borderBottom: "1px solid var(--line)" }}>
+    <div className="row" style={{ borderBottom: 0 }}>
+      <span><b>{s.g.nome}</b><br /><span className="mut">{brl(s.teto)} por mês · {venc ? `${poup ? "guardar em" : "vence em"} ${dm(venc)}` : "sem data"}</span>
+        {venc && venc < hoje() && falta > 0 && <><br /><span className="over" style={{ fontSize: 12 }}>atrasada</span></>}</span>
+      <span style={{ textAlign: "right", flexShrink: 0 }}>
+        {s.gasto > 0 && <b className="num" style={{ color: "var(--ok)", display: "block" }}>{poup ? "Guardado" : "Pago"} {brl(s.gasto)}</b>}
+        {falta > 0 && !aberto && <button className="btn sm" onClick={abrir}>{s.gasto > 0 ? `Falta ${brl(falta)}` : poup ? "Marcar guardado" : "Marcar pago"}</button>}
+      </span>
+    </div>
+    {pagos.map(m => <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, paddingBottom: 8 }}>
+      <span className="mut" style={{ fontSize: 13 }}>{poup ? "Guardado" : "Pago"} em {dm(m.data)} · {brl(m.valor)}{nomeConta(d, m.conta_id) ? ` · ${nomeConta(d, m.conta_id)}` : ""}</span>
+      <button className={"btn sm" + (apagar === m.id ? " pri" : "")} style={{ flexShrink: 0 }} onClick={async () => {
+        if (apagar !== m.id) { setApagar(m.id); setTimeout(() => setApagar(null), 4000); return; }
+        const { error } = await sb.from("movimentos").delete().eq("id", m.id);
+        setApagar(null); if (error) setMsg("Não deu: " + error.message); else reload();
+      }}>{apagar === m.id ? "Apagar pagamento?" : "Desfazer"}</button>
+    </div>)}
+    {aberto && <div style={{ display: "grid", gap: 10, paddingBottom: 14 }}>
+      <div className="grid2">
+        <label className="mut">Valor<input inputMode="decimal" value={valor} onChange={e => setValor(e.target.value)} /></label>
+        <label className="mut">{poup ? "Guardou em" : "Pagou em"}<CampoData value={data} onChange={setData} /></label>
+      </div>
+      <p className="mut" style={{ margin: 0 }}>Saiu de</p>
+      <div className="chips">{d.contas.map(c => <button type="button" key={c.id} className={"chip" + (conta === c.id ? " on" : "")} style={ESTILO("var(--pou)")} onClick={() => setConta(c.id)}>{c.nome}</button>)}</div>
+      {data && data.slice(0, 7) !== mes && <p className="mut" style={{ margin: 0 }}>Atenção: por essa data, o pagamento conta em {mLabel(data.slice(0, 7))}, não em {mLabel(mes)}.</p>}
+      <div style={{ display: "flex", gap: 8 }}><button className="btn sm pri" disabled={busy} onClick={salvar}>Salvar</button><button className="btn sm" onClick={() => setAberto(false)}>Cancelar</button></div>
+    </div>}
+    {msg && <p className="msg">{msg}</p>}
   </div>;
+}
+
+function NovaContaFixa({ d, reload }: { d: Data; reload: () => void }) {
+  const [aberto, setAberto] = useState(false), [nome, setNome] = useState(""), [valor, setValor] = useState(""), [dia, setDia] = useState(""), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false);
+  if (!aberto) return <button className="btn" style={{ marginTop: 10, width: "100%" }} onClick={() => setAberto(true)}>+ Nova conta fixa</button>;
+  return <form className="card entry" style={{ marginTop: 10 }} onSubmit={async e => {
+    e.preventDefault();
+    const n = nome.trim(), v = cents(valor), dd = dia.trim() ? Math.round(+dia) : null;
+    if (!n) { setMsg("Dá um nome pra conta."); return; }
+    if (d.grupos.some(g => g.nome.toLowerCase() === n.toLowerCase())) { setMsg("Já existe um grupo com esse nome."); return; }
+    if (!(v > 0)) { setMsg("Coloca o valor por mês."); return; }
+    if (dd !== null && !(dd >= 1 && dd <= 31)) { setMsg("O dia vai de 1 a 31."); return; }
+    setBusy(true); setMsg("");
+    const ordem = Math.max(0, ...d.gruposTodos.map(g => Number(g.ordem) || 0)) + 1;
+    const { data: g, error } = await sb.from("grupos").insert({ household_id: d.hh, nome: n, tipo: "essencial", fixo: true, poupanca: false, dia: dd, ordem }).select("id").single();
+    if (error || !g) { setBusy(false); setMsg("Não salvou: " + (error?.message ?? "")); return; }
+    const t = await sb.from("tetos").insert({ grupo_id: g.id, desde: curM(), valor: v });
+    if (t.error) { await sb.from("grupos").delete().eq("id", g.id); setBusy(false); setMsg("Não salvou: " + t.error.message); return; }
+    setBusy(false); setNome(""); setValor(""); setDia(""); setAberto(false); reload();
+  }}>
+    <input placeholder="Nome (ex.: Internet)" value={nome} onChange={e => setNome(e.target.value)} maxLength={40} autoFocus aria-label="Nome da conta fixa" />
+    <div className="grid2">
+      <label className="mut">Valor por mês<input inputMode="decimal" placeholder="0,00" value={valor} onChange={e => setValor(e.target.value)} /></label>
+      <label className="mut">Vence no dia<input type="number" inputMode="numeric" min={1} max={31} placeholder="1 a 31" value={dia} onChange={e => setDia(e.target.value)} /></label>
+    </div>
+    <p className="mut" style={{ margin: 0, fontSize: 13 }}>Repete todo mês. Pra mudar ou remover depois, vai em Orçamento.</p>
+    <div style={{ display: "flex", gap: 8 }}><button className="btn pri" disabled={busy}>Adicionar</button><button type="button" className="btn" onClick={() => setAberto(false)}>Cancelar</button></div>
+    <p className="msg">{msg}</p>
+  </form>;
 }
