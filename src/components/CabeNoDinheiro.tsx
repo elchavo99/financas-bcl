@@ -1,0 +1,80 @@
+"use client";
+import { useRef } from "react";
+import * as C from "@/lib/caixa";
+import { type Data, brl, dm, mLabel, nomeGrupo } from "@/lib/ui";
+
+type Item = { id: string; nome: string; sub?: string; valor: number; alerta?: boolean };
+
+/** Próximos meses numa lista; tocando num mês, a projeção dele aberta item por item. */
+export default function CabeNoDinheiro({ d, plano, mes, faltas, onMes }: { d: Data; plano: C.PlanoMes[]; mes: string; faltas: Record<string, number>; onMes: (m: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  if (!plano.length) return null;
+  const i = plano.findIndex(x => x.mes === mes), p = plano[i];
+  const abrir = (m: string) => { onMes(m); setTimeout(() => ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); };
+  const totalExtra = plano.reduce((a, x) => a + Math.max(0, x.orcamento - x.disponivel), 0);
+  return <>
+    <h2>Projeção: {mLabel(plano[0].mes)} a {mLabel(plano[plano.length - 1].mes)}</h2>
+    <p className="mut" style={{ margin: "0 0 8px" }}>Toque num mês pra ver como ele foi montado.</p>
+    <div className="scroll card" style={{ padding: 0 }}><table className="plano">
+      <thead><tr><th>Mês</th><th>Sobra sem usar o orçamento</th><th>Fica se usar o orçamento</th><th>Extra pra conseguir</th></tr></thead>
+      <tbody>{plano.map(x => { const u = x.disponivel - x.orcamento; return <tr key={x.mes} style={{ fontWeight: x.mes === mes ? 800 : undefined }}>
+        <td><button type="button" className="lnk" onClick={() => abrir(x.mes)}>{mLabel(x.mes)} ›</button></td>
+        <td className={x.disponivel < 0 ? "over" : ""} onClick={() => abrir(x.mes)}>{brl(x.disponivel)}</td><td className={u < 0 ? "over" : ""} onClick={() => abrir(x.mes)}>{brl(u)}</td><td onClick={() => abrir(x.mes)}>{u < 0 ? brl(-u) : "—"}</td></tr>; })}
+        <tr><td><b>Total</b></td><td /><td /><td><b>{totalExtra ? brl(totalExtra) : "—"}</b></td></tr></tbody>
+    </table></div>
+    <p className="mut">Cada mês supõe que os anteriores fecharam: ou economizou, ou entrou o extra. Orçamento aqui são os gastos do dia a dia; dívidas, contas fixas e poupança já saíram antes.</p>
+    <div ref={ref} style={{ scrollMarginTop: 8 }}>{p && <Mes d={d} p={p} faltas={faltas} ant={plano[i - 1]?.mes} prox={plano[i + 1]?.mes} onMes={onMes} />}</div>
+  </>;
+}
+
+function Mes({ d, p, faltas, ant, prox, onMes }: { d: Data; p: C.PlanoMes; faltas: Record<string, number>; ant?: string; prox?: string; onMes: (m: string) => void }) {
+  const usando = p.disponivel - p.orcamento, extra = Math.max(0, -usando);
+  const h = C.diaNoMes, grupo = (id: string) => d.grupos.find(g => g.id === id);
+  const rendas: Item[] = d.rendas.filter(r => r.ativo && r.garantida).map(r => ({ id: r.id, nome: r.nome.split(" (")[0], sub: r.dia ? "cai em " + dm(h(p.mes, r.dia)) : "sem data", valor: p.atual ? faltas[r.id] ?? 0 : Number(r.valor) })).filter(x => x.valor > 0);
+  const dividas: Item[] = p.itens.dividas.map(x => {
+    const pc = d.ps.find(y => y.id === x.id)!, c = d.comps.find(y => y.id === pc.compromisso_id), n = d.ps.filter(y => y.compromisso_id === pc.compromisso_id).length, atrasada = pc.mes < p.mes;
+    return { id: x.id, valor: x.valor, nome: (c?.credor ?? "?") + (c?.descricao ? ` · ${c.descricao}` : ""), alerta: atrasada, sub: [pc.vence ? `vence em ${dm(pc.vence)}` : "sem data", n > 1 ? `parcela ${pc.numero} de ${n}` : "", atrasada ? "atrasada" : ""].filter(Boolean).join(" · ") };
+  });
+  const fixos: Item[] = p.itens.fixos.map(x => { const g = grupo(x.id); return { id: x.id, valor: x.valor, nome: nomeGrupo(d, x.id), sub: g?.dia ? dm(h(p.mes, g.dia)) : "sem data" }; });
+  const orc: Item[] = p.itens.orcamento.map(x => ({ id: x.id, valor: x.valor, nome: nomeGrupo(d, x.id) }));
+  const Bloco = ({ t, itens, total, sinal, cor, vazio }: { t: string; itens: Item[]; total: number; sinal: string; cor?: string; vazio: string }) => <div className="card" style={{ marginTop: 8 }}>
+    <div className="row"><b>{t}</b><b className="num" style={{ color: cor }}>{total ? sinal : ""}{brl(total)}</b></div>
+    {itens.length ? itens.map(x => <div className="row" key={x.id} style={{ paddingLeft: 12 }}><span>{x.nome}{x.sub && <><br /><span className={x.alerta ? "over" : "mut"} style={{ fontSize: 13 }}>{x.sub}</span></>}</span><span className="num">{brl(x.valor)}</span></div>)
+      : <p className="mut" style={{ margin: "8px 0 0", paddingLeft: 12 }}>{vazio}</p>}
+  </div>;
+  return <>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 22 }}>
+      <button className="btn sm" disabled={!ant} onClick={() => ant && onMes(ant)} aria-label="Mês anterior">‹</button>
+      <h2 style={{ margin: 0, minWidth: 82, textAlign: "center" }}>{mLabel(p.mes)}</h2>
+      <button className="btn sm" disabled={!prox} onClick={() => prox && onMes(prox)} aria-label="Próximo mês">›</button>
+      <span className="mut">{p.atual ? "o que ainda falta acontecer" : "projeção"}</span>
+    </div>
+    <div className="card" style={{ marginTop: 10, borderLeft: `5px solid ${p.cortar || p.falta ? "var(--bad)" : "var(--ok)"}` }}>
+      <span className="mut">Dá pra gastar</span>
+      <b className="num" style={{ display: "block", fontSize: 32, fontWeight: 800, lineHeight: 1.2, color: p.cortar || p.falta ? "var(--bad)" : "var(--ok)" }}>{brl(p.pode)}</b>
+      <span className="mut">{p.atual ? "do que resta do orçamento" : "do orçamento"}: {brl(p.orcamento)}</span>
+      {p.orcamento > 0 && <div className="bar"><i style={{ width: p.pode / p.orcamento * 100 + "%", background: p.cortar ? "var(--bad)" : "var(--ok)" }} /></div>}
+      {p.cortar > 0 ? <p style={{ margin: "10px 0 0", fontWeight: 600 }}>Não pode usar {brl(p.cortar)} do orçamento, a não ser que entre dinheiro extra.</p>
+        : p.falta === 0 && <p style={{ margin: "10px 0 0", fontWeight: 600 }}>O dinheiro cobre o orçamento todo.</p>}
+      {p.falta > 0 && <p className="over" style={{ margin: "6px 0 0" }}>Mesmo sem gastar nada, faltam {brl(p.falta)} pra pagar as dívidas e as contas fixas.</p>}
+    </div>
+    <div className="tiles duo" style={{ marginTop: 8 }}>
+      <div className="tile"><span className="mut">Sobra sem usar o orçamento</span><b className="num" style={{ color: p.disponivel < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(p.disponivel)}</b></div>
+      <div className="tile"><span className="mut">Fica se usar o orçamento</span><b className="num" style={{ color: usando < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(usando)}</b></div>
+    </div>
+    {extra > 0 && <div className="card" style={{ marginTop: 8 }}><div className="row"><span><b>Extra pra conseguir</b><br /><span className="mut" style={{ fontSize: 13 }}>com betoneira ou freela, além do que já está previsto</span></span><b className="num" style={{ fontSize: 22, color: "var(--esc)" }}>{brl(extra)}</b></div></div>}
+
+    <h2>Como {mLabel(p.mes)} foi montado</h2>
+    <div className="card"><div className="row"><b>{p.atual ? "Tem em mãos hoje" : "Começa o mês com"}</b><b className="num" style={{ color: p.inicio < 0 ? "var(--bad)" : undefined }}>{brl(p.inicio)}</b></div></div>
+    <Bloco t={p.atual ? "Ainda entra" : "Entra"} itens={rendas} total={p.entra} sinal="+" cor="var(--ok)" vazio="Nenhuma renda prevista." />
+    <Bloco t="Dívidas que vencem" itens={dividas} total={p.dividas} sinal="−" vazio="Nenhuma dívida vence." />
+    <Bloco t={p.atual ? "Contas fixas e poupança em aberto" : "Contas fixas e poupança"} itens={fixos} total={p.fixos} sinal="−" vazio="Tudo pago." />
+    <Bloco t={p.atual ? "Resta do orçamento" : "Orçamento"} itens={orc} total={p.orcamento} sinal="−" vazio="Sem orçamento." />
+
+    {p.cortes.length > 0 && <><h2>Se não entrar extra, onde economizar</h2><div className="card">
+      {p.cortes.map(c => <div className="row" key={c.id}><span>{nomeGrupo(d, c.id)}<br /><span className="mut num" style={{ fontSize: 13 }}>de {brl(c.de)} pra {brl(c.para)}</span></span>
+        <b className="num" style={{ color: "var(--bad)" }}>−{brl(c.de - c.para)}</b></div>)}
+      <p className="mut" style={{ margin: "8px 0 0" }}>Sugestão: corta primeiro lazer e o que é escolha, depois divide o resto entre os essenciais. Nada muda sozinho; os tetos se ajustam em Orçamento.</p>
+    </div></>}
+  </>;
+}

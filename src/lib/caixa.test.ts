@@ -196,3 +196,25 @@ describe("datas", () => {
     expect(r.aperto).toBeNull();
   });
 });
+
+describe("quanto do orçamento cabe no dinheiro", () => {
+  const g = (id: string, teto: number, tipo = "essencial", fixo = false) => ({ id, nome: id, tipo, teto, fixo, poupanca: false });
+  const conta = (v: number): C.Conta[] => [{ id: "c", nome: "C6", saldo_inicial: v, saldo_desde: "2026-01-01" }];
+  const base = { mesAtual: "2026-12", movs: [] as C.Mov[], comps: [] as C.Compromisso[], ps: [] as C.Parcela[], rendaGarantida: 0, faltaEntrar: 0 };
+  it("orçamento de 2.600 com 1.000 em mãos: gasta 1.000, economiza 1.600", () => {
+    const [p] = C.planoOrcamento({ ...base, fim: "2026-12", contas: conta(100000), grupos: [g("Mercado", 160000), g("Lazer", 100000, "escolha")] });
+    expect(p).toMatchObject({ orcamento: 260000, pode: 100000, cortar: 160000, falta: 0, fim: 0 });
+    expect(p.cortes).toEqual([{ id: "Lazer", de: 100000, para: 0 }, { id: "Mercado", de: 160000, para: 100000 }]);
+  });
+  it("dívida e conta fixa saem antes; o que falta passa pro mês seguinte", () => {
+    const ps: C.Parcela[] = [{ id: "p", compromisso_id: "x", numero: 1, mes: "2027-01", vence: "2027-01-15", valor: 300000 }];
+    const r = C.planoOrcamento({ ...base, fim: "2027-02", contas: conta(100000), rendaGarantida: 200000, ps, comps: [{ id: "x", tipo: "pessoa", credor: "x", total: 300000 }], grupos: [g("Mercado", 50000), g("Net", 10000, "essencial", true)] });
+    expect(r[1].itens).toEqual({ dividas: [{ id: "p", valor: 300000 }], fixos: [{ id: "Net", valor: 10000 }], orcamento: [{ id: "Mercado", valor: 50000 }] });
+    expect(r.map(p => [p.disponivel, p.pode, p.cortar, p.falta, p.fim])).toEqual([[90000, 50000, 0, 0, 40000], [-70000, 0, 50000, 70000, -70000], [120000, 50000, 0, 0, 70000]]);
+  });
+  it("sem aperto, fecha igual ao fluxo de caixa", () => {
+    const grupos = [g("Mercado", 50000)], o = { ...base, contas: conta(500000), rendaGarantida: 200000, faltaEntrar: 200000 };
+    const f = C.fluxoCaixa({ ...o, inicio: "2026-12", fim: "2027-03", grupos });
+    expect(C.planoOrcamento({ ...o, fim: "2027-03", grupos }).map(p => p.fim)).toEqual(f.map(l => l.acumulado));
+  });
+});

@@ -170,6 +170,54 @@ export function fluxoCaixa(o: {
   return meses.filter(m => m >= o.inicio && m <= o.fim).map(m => linhas.get(m)!);
 }
 
+// ---------- quanto do orçamento cabe no dinheiro ----------
+export interface PlanoMes {
+  mes: Mes; atual: boolean; inicio: number; entra: number; dividas: number; fixos: number;
+  disponivel: number; // o que fica pros gastos do dia a dia (negativo = nem dívida e conta fixa cabem)
+  orcamento: number; pode: number; cortar: number; falta: number; fim: number;
+  cortes: { id: string; de: number; para: number }[];
+  itens: { dividas: ItemPlano[]; fixos: ItemPlano[]; orcamento: ItemPlano[] }; // o que compõe cada total
+}
+export interface ItemPlano { id: string; valor: number }
+/**
+ * Do mês atual até `fim`, em sequência: dinheiro + renda garantida − dívidas − contas fixas e poupança = o que dá pra gastar,
+ * no máximo o orçamento (tetos variáveis, já sem o gasto e as parcelas de compras do mês).
+ * O mês seguinte começa com o que sobrou, supondo que só se gastou o que cabia.
+ */
+export function planoOrcamento(o: {
+  fim: Mes; mesAtual: Mes; contas: Conta[]; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
+  grupos: (GrupoTeto & { nome: string; tipo: string })[]; rendaGarantida: number; faltaEntrar: number;
+}): PlanoMes[] {
+  let caixa = saldoTotal(o.contas, o.movs);
+  if (o.fim < o.mesAtual) return [];
+  return mesesEntre(o.mesAtual, o.fim).map(mes => {
+    const atual = mes === o.mesAtual, g = gastoGrupos(mes, o.movs, o.comps, o.ps);
+    const abertos = o.grupos.map(x => ({ ...x, resta: Math.max(0, x.teto - (g[x.id] ?? 0)) }));
+    const vars = abertos.filter(x => !x.fixo && !x.poupanca && x.resta > 0), soma = (xs: { resta: number }[]) => xs.reduce((a, x) => a + x.resta, 0);
+    const inicio = caixa, entra = atual ? o.faltaEntrar : o.rendaGarantida, dividas = aPagarNoMes(o.ps, o.movs, mes, o.mesAtual);
+    const fixos = soma(abertos.filter(x => x.fixo || x.poupanca)), orcamento = soma(vars);
+    const disponivel = inicio + entra - dividas - fixos, pode = Math.min(orcamento, Math.max(0, disponivel)), cortar = orcamento - pode;
+    caixa = disponivel - pode;
+    return { mes, atual, inicio, entra, dividas, fixos, disponivel, orcamento, pode, cortar, falta: Math.max(0, -disponivel), fim: caixa, cortes: sugerirCortes(vars, cortar), itens: {
+      dividas: o.ps.filter(x => (atual ? x.mes <= mes : x.mes === mes)).map(x => ({ id: x.id, valor: restanteParcela(x, o.movs) })).filter(x => x.valor > 0),
+      fixos: abertos.filter(x => (x.fixo || x.poupanca) && x.resta > 0).map(x => ({ id: x.id, valor: x.resta })), orcamento: vars.map(x => ({ id: x.id, valor: x.resta })) } };
+  });
+}
+/** Lazer, depois os outros de escolha (do maior pro menor), depois divide o que falta entre os essenciais. Valores novos em reais inteiros, pra baixo. */
+export function sugerirCortes(vars: { id: string; nome: string; tipo: string; resta: number }[], cortar: number): PlanoMes["cortes"] {
+  const out: PlanoMes["cortes"] = [], lazer = (x: { nome: string }) => Number(/lazer/i.test(x.nome));
+  const reais = (v: number) => Math.max(0, Math.floor(v / 100) * 100);
+  let falta = cortar;
+  for (const x of vars.filter(v => v.tipo === "escolha").sort((a, b) => lazer(b) - lazer(a) || b.resta - a.resta)) {
+    if (falta <= 0) return out;
+    const para = reais(x.resta - falta);
+    out.push({ id: x.id, de: x.resta, para }); falta -= x.resta - para;
+  }
+  const ess = vars.filter(v => v.tipo !== "escolha").sort((a, b) => b.resta - a.resta), total = ess.reduce((a, x) => a + x.resta, 0);
+  if (falta > 0) for (const x of ess) out.push({ id: x.id, de: x.resta, para: reais(x.resta * (1 - falta / total)) });
+  return out;
+}
+
 // ---------- resumo do mês atual: dinheiro de verdade x orçamento ----------
 export interface RendaEsperada { id: string; valor: number; somaCom?: string[] } // somaCom: outras fontes que contam para esta (ex.: complemento da garantia)
 export interface ResumoMes {

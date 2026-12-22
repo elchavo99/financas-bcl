@@ -4,31 +4,48 @@ import * as C from "@/lib/caixa";
 import { somaMes } from "@/lib/engine";
 import { type Data, brl, brlK, curM, mLabel, dm, gruposTeto, rendaGarantida, nomeGrupo, nomeConta } from "@/lib/ui";
 import { Quitacao } from "./Dividas";
+import CabeNoDinheiro from "./CabeNoDinheiro";
+import { locacaoDe, complementoDe } from "./Hoje";
 
 type Preset = "atras12" | "atras6" | "frente6" | "frente12" | "ate28" | "livre";
 const PRESETS: [Preset, string][] = [["atras12", "12m atrás"], ["atras6", "6m atrás"], ["frente6", "6m à frente"], ["frente12", "12m à frente"], ["ate28", "Até dez/28"], ["livre", "Escolher"]];
 
 export default function Fluxo({ d }: { d: Data }) {
   const cm = curM();
-  const [preset, setPreset] = useState<Preset>("frente6");
+  const [preset, setPreset] = useState<Preset>("frente12");
   const [de, setDe] = useState(somaMes(cm, -3)), [ate, setAte] = useState(somaMes(cm, 6));
   const [inicio, fim] = preset === "atras12" ? [somaMes(cm, -11), cm] : preset === "atras6" ? [somaMes(cm, -5), cm]
-    : preset === "frente6" ? [cm, somaMes(cm, 5)] : preset === "frente12" ? [cm, somaMes(cm, 11)] : preset === "ate28" ? [cm, "2028-12"] : [de <= ate ? de : ate, de <= ate ? ate : de];
+    : preset === "frente6" ? [cm, somaMes(cm, 5)] : preset === "frente12" ? [cm, somaMes(cm, 12)] : preset === "ate28" ? [cm, "2028-12"] : [de <= ate ? de : ate, de <= ate ? ate : de];
   const [sel, setSel] = useState(cm);
   const linhas = useMemo(() => C.fluxoCaixa({
     inicio, fim, mesAtual: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps,
     grupos: gruposTeto(d, cm), rendaGarantida: rendaGarantida(d),
   }), [d, inicio, fim, cm]);
+  const { plano, faltas } = useMemo(() => {
+    const loc = locacaoDe(d), comp = complementoDe(d);
+    const t = C.detalheMes({ mes: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps, grupos: gruposTeto(d, cm),
+      rendas: d.rendas.filter(x => x.ativo && x.garantida).map(x => ({ id: x.id, valor: Number(x.valor), somaCom: x.id === loc?.id && comp ? [comp.id] : [] })) });
+    const ano = somaMes(cm, 12);
+    const info = new Map(d.grupos.map(g => [g.id, g]));
+    const plano = C.planoOrcamento({ fim: fim > ano ? fim : ano, mesAtual: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps,
+      grupos: gruposTeto(d, cm).map(g => ({ ...g, nome: info.get(g.id)?.nome ?? "", tipo: info.get(g.id)?.tipo ?? "escolha" })), rendaGarantida: rendaGarantida(d), faltaEntrar: t.totais.aReceber });
+    return { plano, faltas: Object.fromEntries(t.aReceber.map(x => [x.id, x.falta])) as Record<string, number> };
+  }, [d, fim, cm]);
+  const aperto = plano.find(p => p.cortar > 0 || p.falta > 0);
+  const irPara = (m: string) => { setSel(m); if (m < inicio || m > fim) setPreset("frente12"); };
   const L = linhas.find(l => l.mes === sel) ?? linhas[0];
   const opcoesMes = Array.from({ length: 49 }, (_, i) => somaMes(cm, i - 24));
-  const negativo = linhas.find(l => !l.real && l.acumulado < 0);
 
   return (
     <>
       <p className="mut" style={{ margin: 0 }}>Dinheiro em mãos no fim de {mLabel(L.mes)}{L.real ? "" : L.atual ? " (previsto)" : " (projeção)"}</p>
       <h1 className="num" style={{ color: L.acumulado < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(L.acumulado)}</h1>
       <Quitacao d={d} />
-      {negativo && <div className="alert">Em {mLabel(negativo.mes)} o dinheiro acaba ({brl(negativo.acumulado)}), mesmo seguindo o orçamento.</div>}
+      {aperto && <div className="alert">Em {mLabel(aperto.mes)} só dá pra usar {brl(aperto.pode)} dos {brl(aperto.orcamento)} do orçamento. Falta {brl(aperto.cortar + aperto.falta)}: ou economiza, ou consegue de extra.
+        {L.mes !== aperto.mes && <><br /><button type="button" onClick={() => irPara(aperto.mes)} style={{ font: "inherit", color: "inherit", background: "none", border: 0, padding: "6px 0 0", textDecoration: "underline", cursor: "pointer" }}>Ver o que fazer</button></>}</div>}
+      <CabeNoDinheiro d={d} plano={plano} mes={L.mes} faltas={faltas} onMes={irPara} />
+
+      <h2>Gráfico</h2>
 
       <div className="chips" style={{ marginTop: 12 }}>{PRESETS.map(([k, l]) =>
         <button key={k} className={"chip" + (preset === k ? " on" : "")} style={{ ["--c" as any]: "var(--ink)" }} onClick={() => { setPreset(k); setSel(cm); }}>{l}</button>)}</div>
@@ -65,19 +82,14 @@ export default function Fluxo({ d }: { d: Data }) {
           <td>{mLabel(l.mes)}{l.real ? "" : l.atual ? " •" : " ↗"}</td><td>{brl(l.entradas)}</td><td>{brl(l.saidas)}</td>
           <td className={l.saldo < 0 ? "over" : ""}>{brl(l.saldo)}</td><td className={l.acumulado < 0 ? "over" : ""}>{brl(l.acumulado)}</td><td>{brl(l.aPagar)}</td></tr>)}</tbody>
       </table></div>
-      <p className="mut">↗ = projeção se ele mantiver o orçamento: entra a renda garantida, saem os tetos cheios e as dívidas que vencem. Freela e extras não entram na projeção.</p>
+      <p className="mut">↗ = projeção se ele mantiver o orçamento: entra a renda garantida, saem os tetos cheios e as dívidas que vencem. Renda fora do orçamento e extras não entram na projeção.</p>
     </>
   );
 }
 
 function Detalhe({ d, L }: { d: Data; L: C.LinhaCaixa }) {
   const movs = d.movs.filter(m => m.mes === L.mes);
-  const parcelas = d.ps.filter(p => p.mes === L.mes && C.restanteParcela(p, d.movs) > 0);
-  if (!L.real && !L.atual) return parcelas.length ? <>
-    <h2>Dívidas que vencem em {mLabel(L.mes)}</h2>
-    <div className="card">{parcelas.map(p => { const c = d.comps.find(x => x.id === p.compromisso_id); return <div className="row" key={p.id}>
-      <span>{c?.credor}<br /><span className="mut" style={{ fontSize: 13 }}>{c?.descricao ?? ""} {p.numero > 1 || (d.ps.filter(x => x.compromisso_id === p.compromisso_id).length > 1) ? `· parcela ${p.numero}` : ""}</span></span>
-      <b className="num">{brl(C.restanteParcela(p, d.movs))}</b></div>; })}</div></> : null;
+  if (!L.real && !L.atual) return null; // mês futuro: a projeção aberta fica lá em cima
   return <>
     <h2>Extrato de {mLabel(L.mes)}</h2>
     <div className="card">{movs.length ? movs.map(m => {

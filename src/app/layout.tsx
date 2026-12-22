@@ -11,8 +11,8 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, them
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pt-BR">
-      <body>{children}</body>
+    <html lang="pt-BR" suppressHydrationWarning>
+      <body><script dangerouslySetInnerHTML={{ __html: `try{var t=localStorage.getItem("financas-bcl-tema");if(t)document.documentElement.dataset.tema=t}catch(e){}` }} />{children}</body>
     </html>
   );
 }

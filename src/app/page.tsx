@@ -8,6 +8,7 @@ import Dividas from "@/components/Dividas";
 import Fluxo from "@/components/Fluxo";
 import Historico from "@/components/Historico";
 import Orcamento from "@/components/Orcamento";
+import Tema from "@/components/Tema";
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -87,6 +88,7 @@ function Home({ session }: { session: Session }) {
   return (
     <>
       <main>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", minHeight: 36, marginBottom: 12 }}><b className="mut">Finanças BCL</b><Tema /></div>
         {tab === "hoje" && <Hoje d={d} reload={load} />}
         {tab === "dividas" && <Dividas d={d} reload={load} />}
         {tab === "fluxo" && <Fluxo d={d} />}
