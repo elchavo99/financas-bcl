@@ -4,7 +4,7 @@ import { sb } from "@/lib/sb";
 import CampoData from "@/components/CampoData";
 import * as C from "@/lib/caixa";
 import { somaMes, diasNoMes } from "@/lib/engine";
-import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, tetoEm, nomeGrupo, nomeConta, credores, gruposTeto } from "@/lib/ui";
+import { type Data, brl, cents, curM, hoje, mLabel, dm, toInput, tetoEm, nomeGrupo, nomeConta, credores, gruposTeto, valorRenda } from "@/lib/ui";
 
 type Modo = "gasto" | "entrada" | "transf";
 const ESTILO = (c: string) => ({ ["--c" as any]: c });
@@ -62,7 +62,7 @@ function Resumo({ d, reload, grupos, tetoV, gastoV, frac, dia, dim }: { d: Data;
   const rendas = d.rendas.filter(x => x.ativo && x.garantida);
   const r = C.detalheMes({
     mes: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps, grupos: gruposTeto(d, cm), hoje: hoje(),
-    rendas: rendas.map(x => ({ id: x.id, valor: Number(x.valor), somaCom: x.id === loc?.id && comp ? [comp.id] : [] })),
+    rendas: rendas.map(x => ({ id: x.id, valor: valorRenda(d, x, cm), somaCom: x.id === loc?.id && comp ? [comp.id] : [] })),
   });
   const t = r.totais;
   const [aberto, setAberto0] = useState<Painel | null>(() => { try { return (localStorage.getItem(PAINEL_KEY) as Painel) || null; } catch { return null; } });
@@ -129,10 +129,10 @@ function Agenda({ d, emMaos, faltas }: { d: Data; emMaos: number; faltas: Record
   const fixas = d.grupos.filter(g => g.fixo || g.poupanca);
   const { itens, aperto } = C.agenda({
     hoje: h, ate, emMaos, movs: d.movs, comps: d.comps, ps: d.ps,
-    rendas: rendas.map(x => ({ id: x.id, nome: x.nome.split(" (")[0], dia: x.dia ?? null, valor: Number(x.valor), faltaAtual: faltas[x.id] ?? 0 })),
+    rendas: rendas.map(x => ({ id: x.id, nome: x.nome.split(" (")[0], dia: x.dia ?? null, valor: (m: string) => valorRenda(d, x, m), faltaAtual: faltas[x.id] ?? 0 })),
     fixas: fixas.map(g => ({ id: g.id, nome: g.nome, dia: g.dia ?? null, teto: (m: string) => tetoEm(d.tetos, g.id, m) })),
   });
-  const semDia = rendas.filter(x => Number(x.valor) > 0 && !x.dia);
+  const semDia = rendas.filter(x => valorRenda(d, x, curM()) > 0 && !x.dia);
   const fixasSemDia = fixas.filter(g => !g.dia && tetoEm(d.tetos, g.id, curM()) > 0);
   if (!itens.length && !semDia.length && !fixasSemDia.length) return null;
   return <>
@@ -173,7 +173,7 @@ function Garantia({ d, reload, mes }: { d: Data; reload: () => void; mes: string
   const loc = locacaoDe(d), comp = complementoDe(d);
   const [sure, setSure] = useState(false), [hist, setHist] = useState(false);
   if (!loc) return null;
-  const meta = Number(loc.valor);
+  const meta = valorRenda(d, loc, mes);
   const doMes = (m: string, id?: string) => d.movs.filter(x => x.tipo === "renda" && x.renda_id === id && x.mes === m);
   const entradas = doMes(mes, loc.id), comps = doMes(mes, comp?.id);
   const rendeu = entradas.reduce((a, x) => a + x.valor, 0), completou = comps.reduce((a, x) => a + x.valor, 0);

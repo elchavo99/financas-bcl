@@ -21,7 +21,7 @@ export const toInput = (c: number) => (c / 100).toString().replace(".", ",");
 
 export interface Data {
   hh: string; uid: string; papel: string;
-  rendas: Row[]; grupos: Row[]; gruposTodos: Row[]; tetos: Row[]; config: Row | null; nomes: Record<string, string>;
+  rendas: Row[]; rendasMes: Row[]; grupos: Row[]; gruposTodos: Row[]; tetos: Row[]; config: Row | null; nomes: Record<string, string>;
   contas: C.Conta[]; movs: C.Mov[]; comps: C.Compromisso[]; ps: C.Parcela[];
 }
 
@@ -29,7 +29,9 @@ export function tetoEm(tetos: Row[], grupoId: string, mes: string) {
   const t = tetos.filter(x => x.grupo_id === grupoId && x.desde <= mes).sort((a, b) => b.desde.localeCompare(a.desde))[0];
   return t ? Number(t.valor) : 0;
 }
-export const rendaGarantida = (d: Data) => d.rendas.filter(r => r.ativo && r.garantida).reduce((a, r) => a + Number(r.valor), 0);
+/** Previsto de uma renda no mês. Fixa: o mesmo valor sempre. Variável: só o que foi colocado naquele mês (sem nada = 0). */
+export const valorRenda = (d: Data, r: Row, mes: string) => r.variavel ? Number(d.rendasMes.find(x => x.renda_id === r.id && x.mes === mes)?.valor ?? 0) : Number(r.valor);
+export const rendaGarantida = (d: Data, mes: string) => d.rendas.filter(r => r.ativo && r.garantida).reduce((a, r) => a + valorRenda(d, r, mes), 0);
 export const gruposTeto = (d: Data, mes: string): C.GrupoTeto[] =>
   d.grupos.map(g => ({ id: g.id, teto: tetoEm(d.tetos, g.id, mes), fixo: g.fixo, poupanca: g.poupanca }));
 export const nomeGrupo = (d: Data, id?: string | null) => (d.gruposTodos ?? d.grupos).find(g => g.id === id)?.nome ?? "";

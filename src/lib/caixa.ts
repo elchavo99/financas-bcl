@@ -59,14 +59,14 @@ export interface ItemAgenda { id: string; tipo: "entra" | "sai"; nome: string; d
  */
 export function agenda(o: {
   hoje: string; ate: string; emMaos: number; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
-  rendas: { id: string; nome: string; dia: number | null; valor: number; faltaAtual: number }[];
+  rendas: { id: string; nome: string; dia: number | null; valor: PorMes; faltaAtual: number }[];
   fixas?: { id: string; nome: string; dia: number | null; teto: (mes: Mes) => number }[];
 }): { itens: ItemAgenda[]; aperto: ItemAgenda | null } {
   const mesAtual = o.hoje.slice(0, 7), itens: ItemAgenda[] = [];
   for (const r of o.rendas) {
     if (!r.dia) continue;
     for (const mes of mesesEntre(mesAtual, o.ate.slice(0, 7))) {
-      const valor = mes === mesAtual ? r.faltaAtual : r.valor, data = diaNoMes(mes, r.dia);
+      const valor = mes === mesAtual ? r.faltaAtual : noMes(r.valor, mes), data = diaNoMes(mes, r.dia);
       if (valor > 0 && data <= o.ate) itens.push({ id: r.id + mes, tipo: "entra", nome: r.nome, data, valor, atrasada: data < o.hoje, semData: false, saldo: null });
     }
   }
@@ -113,6 +113,9 @@ export function gastoGrupos(mes: Mes, movs: Mov[], comps: Compromisso[], ps: Par
 }
 
 // ---------- fluxo de caixa ----------
+/** Valor igual todo mês ou uma função do mês. */
+export type PorMes = number | ((mes: Mes) => number);
+const noMes = (v: PorMes, mes: Mes) => (typeof v === "number" ? v : v(mes));
 export interface LinhaCaixa {
   mes: Mes; real: boolean; atual: boolean;
   entradas: number; saidas: number; saldo: number; acumulado: number; aPagar: number;
@@ -124,7 +127,7 @@ export interface LinhaCaixa {
  */
 export function fluxoCaixa(o: {
   inicio: Mes; fim: Mes; mesAtual: Mes; contas: Conta[]; movs: Mov[];
-  comps: Compromisso[]; ps: Parcela[]; grupos: GrupoTeto[]; rendaGarantida: number;
+  comps: Compromisso[]; ps: Parcela[]; grupos: GrupoTeto[]; rendaGarantida: PorMes; faltaEntrar?: number;
 }): LinhaCaixa[] {
   const { movs, comps, ps, grupos, mesAtual } = o;
   const dentro = (m: Mov) => m.tipo !== "transferencia" && m.tipo !== "ajuste";
@@ -141,6 +144,7 @@ export function fluxoCaixa(o: {
   // projeção de um mês futuro: tetos cheios (já incluem parcelas de compras) + dívidas que vencem nele
   const tetoTotal = grupos.reduce((a, x) => a + x.teto, 0);
 
+  const faltaEntrar = o.faltaEntrar ?? Math.max(0, noMes(o.rendaGarantida, mesAtual) - rendaRecebida(mesAtual));
   // acumulado no fim de cada mês: parte do saldo de hoje e anda para trás e para frente
   const hoje = saldoTotal(o.contas, movs);
   const meses = mesesEntre(o.inicio < mesAtual ? o.inicio : mesAtual, o.fim > mesAtual ? o.fim : mesAtual);
@@ -149,17 +153,16 @@ export function fluxoCaixa(o: {
     const atual = mes === mesAtual, real = mes < mesAtual;
     let entradas = ent(mes), saidas = sai(mes);
     if (atual) {
-      entradas += Math.max(0, o.rendaGarantida - rendaRecebida(mes));
+      entradas += faltaEntrar;
       saidas += restoTetos(mes) + aPagarNoMes(psDivida, movs, mes, mesAtual);
     } else if (!real) {
-      entradas = o.rendaGarantida;
+      entradas = noMes(o.rendaGarantida, mes);
       saidas = tetoTotal + aPagarNoMes(psDivida, movs, mes, mesAtual);
     }
     linhas.set(mes, { mes, real, atual, entradas, saidas, saldo: entradas - saidas, acumulado: 0, aPagar: aPagarNoMes(ps, movs, mes, mesAtual) });
   }
   // fim do mês atual = hoje + o que ainda falta acontecer no mês
   const atualL = linhas.get(mesAtual)!;
-  const faltaEntrar = Math.max(0, o.rendaGarantida - rendaRecebida(mesAtual));
   const faltaSair = restoTetos(mesAtual) + aPagarNoMes(psDivida, movs, mesAtual, mesAtual);
   atualL.acumulado = hoje + faltaEntrar - faltaSair;
   let acc = atualL.acumulado;
@@ -186,7 +189,7 @@ export interface ItemPlano { id: string; valor: number }
  */
 export function planoOrcamento(o: {
   fim: Mes; mesAtual: Mes; contas: Conta[]; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
-  grupos: (GrupoTeto & { nome: string; tipo: string })[]; rendaGarantida: number; faltaEntrar: number;
+  grupos: (GrupoTeto & { nome: string; tipo: string })[]; rendaGarantida: PorMes; faltaEntrar: number;
 }): PlanoMes[] {
   let caixa = saldoTotal(o.contas, o.movs);
   if (o.fim < o.mesAtual) return [];
@@ -194,7 +197,7 @@ export function planoOrcamento(o: {
     const atual = mes === o.mesAtual, g = gastoGrupos(mes, o.movs, o.comps, o.ps);
     const abertos = o.grupos.map(x => ({ ...x, resta: Math.max(0, x.teto - (g[x.id] ?? 0)) }));
     const vars = abertos.filter(x => !x.fixo && !x.poupanca && x.resta > 0), soma = (xs: { resta: number }[]) => xs.reduce((a, x) => a + x.resta, 0);
-    const inicio = caixa, entra = atual ? o.faltaEntrar : o.rendaGarantida, dividas = aPagarNoMes(o.ps, o.movs, mes, o.mesAtual);
+    const inicio = caixa, entra = atual ? o.faltaEntrar : noMes(o.rendaGarantida, mes), dividas = aPagarNoMes(o.ps, o.movs, mes, o.mesAtual);
     const fixos = soma(abertos.filter(x => x.fixo || x.poupanca)), orcamento = soma(vars);
     const disponivel = inicio + entra - dividas - fixos, pode = Math.min(orcamento, Math.max(0, disponivel)), cortar = orcamento - pode;
     caixa = Math.max(0, disponivel - pode); // o que faltou já aparece como extra deste mês; não passa pro seguinte
@@ -298,7 +301,7 @@ export interface Quitacao {
 }
 export function previsaoQuitacao(o: {
   mesAtual: Mes; contas: Conta[]; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
-  grupos: GrupoTeto[]; rendaGarantida: number; ate?: Mes;
+  grupos: GrupoTeto[]; rendaGarantida: PorMes; faltaEntrar?: number; ate?: Mes;
 }): Quitacao {
   const abertas = o.ps.filter(p => restanteParcela(p, o.movs) > 0);
   if (!abertas.length) return { pelasParcelas: null, comSobra: null, porCredor: [] };
@@ -311,7 +314,7 @@ export function previsaoQuitacao(o: {
     porC.set(c.credor, e);
   }
   // com sobra: a cada mês as parcelas do mês saem normalmente (já estão no fluxo) e a sobra positiva antecipa o resto
-  const linhas = fluxoCaixa({ inicio: o.mesAtual, fim: o.ate ?? somaMes(o.mesAtual, 60), mesAtual: o.mesAtual, contas: o.contas, movs: o.movs, comps: o.comps, ps: o.ps, grupos: o.grupos, rendaGarantida: o.rendaGarantida });
+  const linhas = fluxoCaixa({ inicio: o.mesAtual, fim: o.ate ?? somaMes(o.mesAtual, 60), mesAtual: o.mesAtual, contas: o.contas, movs: o.movs, comps: o.comps, ps: o.ps, grupos: o.grupos, rendaGarantida: o.rendaGarantida, faltaEntrar: o.faltaEntrar });
   let resta = abertas.reduce((a, p) => a + restanteParcela(p, o.movs), 0), comSobra: Mes | null = null;
   for (const l of linhas) {
     const doMes = abertas.filter(p => (l.mes === o.mesAtual ? p.mes <= l.mes : p.mes === l.mes)).reduce((a, p) => a + restanteParcela(p, o.movs), 0);

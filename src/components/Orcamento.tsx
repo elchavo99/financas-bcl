@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { sb } from "@/lib/sb";
 import CampoDia from "@/components/CampoDia";
 import * as C from "@/lib/caixa";
-import { type Data, type Row, brl, cents, curM, hoje, mLabel, toInput, tetoEm, rendaGarantida } from "@/lib/ui";
+import { type Data, type Row, brl, cents, curM, hoje, mLabel, toInput, tetoEm, rendaGarantida, valorRenda } from "@/lib/ui";
 
 export default function Orcamento({ d, reload }: { d: Data; reload: () => void }) {
   const cm = curM();
@@ -15,7 +15,7 @@ export default function Orcamento({ d, reload }: { d: Data; reload: () => void }
   const tetoTotal = d.grupos.reduce((a, g) => a + tetoEm(d.tetos, g.id, cm), 0);
   const acordos = d.comps.filter(c => c.tipo === "acordo"), acordo = acordos.find(c => C.restanteCompromisso(c, d.ps, d.movs) > 0) ?? acordos[0];
   const parcAcordo = acordo ? d.ps.filter(p => p.compromisso_id === acordo.id && p.mes === cm).reduce((a, p) => a + p.valor, 0) : 0;
-  const saldo = rendaGarantida(d) - tetoTotal - parcAcordo;
+  const saldo = rendaGarantida(d, cm) - tetoTotal - parcAcordo;
   const [nova, setNova] = useState(""), [novaTipo, setNovaTipo] = useState("banco"), [novaSaldo, setNovaSaldo] = useState("");
   return (
     <>
@@ -26,10 +26,18 @@ export default function Orcamento({ d, reload }: { d: Data; reload: () => void }
       <h2>Renda esperada por mês</h2>
       <div className="card">{d.rendas.map(r => <div className="row" key={r.id}>
         <span><b>{r.nome}</b><br /><button className="chip" style={{ minHeight: 28, fontSize: 12, ["--c" as any]: r.garantida ? "var(--ok)" : "var(--mut)" }}
-          onClick={async () => done((await sb.from("rendas").update({ garantida: !r.garantida }).eq("id", r.id)).error)}>{r.garantida ? "Paga as contas" : "Fora do orçamento"}</button>
+          onClick={async () => done((await sb.from("rendas").update({ garantida: !r.garantida }).eq("id", r.id)).error)}>{r.garantida ? "Paga as contas" : "Fora do orçamento"}</button>{" "}
+          <button className={"chip" + (r.variavel ? " on" : "")} aria-pressed={!!r.variavel} style={{ minHeight: 28, fontSize: 12, ["--c" as any]: "var(--pou)" }} onClick={async () => {
+            if (!r.variavel && !d.rendasMes.some(x => x.renda_id === r.id && x.mes === cm)) {
+              const { error } = await sb.from("rendas_mes").upsert({ renda_id: r.id, mes: cm, valor: Number(r.valor) });
+              if (error) { done(error); return; }
+            }
+            done((await sb.from("rendas").update({ variavel: !r.variavel }).eq("id", r.id)).error);
+          }}>Varia todo mês</button>
+          {r.variavel && <><br /><span className="mut" style={{ fontSize: 13 }}>valor só de {mLabel(cm)}; os outros meses se colocam em Fluxo</span></>}
           <CampoDia texto="Cai no dia" nome={r.nome} dia={r.dia ?? null} onErro={setMsg}
             onSave={async dia => done((await sb.from("rendas").update({ dia }).eq("id", r.id)).error)} /></span>
-        {money(Number(r.valor), async c => done((await sb.from("rendas").update({ valor: c }).eq("id", r.id)).error))}
+        {money(valorRenda(d, r, cm), async c => done((r.variavel ? await sb.from("rendas_mes").upsert({ renda_id: r.id, mes: cm, valor: c }) : await sb.from("rendas").update({ valor: c }).eq("id", r.id)).error))}
       </div>)}</div>
       <p className="mut">O que entrou de verdade se lança em Hoje → Entrada.</p>
 

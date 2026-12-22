@@ -63,11 +63,13 @@ function Home({ session }: { session: Session }) {
     ]);
     const todos = g.data ?? [], ids = todos.map(x => x.id);
     const t = ids.length ? await sb.from("tetos").select("*").in("grupo_id", ids) : { data: [] };
+    const idsR = (r.data ?? []).map(x => x.id);
+    const rm = idsR.length ? await sb.from("rendas_mes").select("*").in("renda_id", idsR) : { data: [] };
     const nomes: Record<string, string> = {};
     (mem.data ?? []).forEach(x => nomes[x.user_id] = x.user_id === uid ? "você" : (x.papel === "dono" ? "Bruno" : "Rodrigo"));
     const num = (rows: any[] | null, ...k: string[]) => (rows ?? []).map(x => { const y = { ...x }; k.forEach(f => y[f] = Number(y[f])); return y; });
     setD({
-      hh, uid, papel: m[0].papel, rendas: r.data ?? [], grupos: todos.filter(x => !x.arquivado), gruposTodos: todos, tetos: t.data ?? [], config: cf.data, nomes,
+      hh, uid, papel: m[0].papel, rendas: r.data ?? [], rendasMes: rm.data ?? [], grupos: todos.filter(x => !x.arquivado), gruposTodos: todos, tetos: t.data ?? [], config: cf.data, nomes,
       contas: num(ct.data, "saldo_inicial"), movs: num(mv.data, "valor"), comps: num(cp.data, "total"), ps: num(pc.data, "valor"),
     });
   }, [uid]);
@@ -77,7 +79,7 @@ function Home({ session }: { session: Session }) {
     if (!d?.hh) return;
     let timer: ReturnType<typeof setTimeout>;
     const ch = sb.channel("hh-" + d.hh);
-    ["movimentos", "compromissos", "parcelas", "contas", "grupos", "tetos", "rendas"].forEach(t =>
+    ["movimentos", "compromissos", "parcelas", "contas", "grupos", "tetos", "rendas", "rendas_mes"].forEach(t =>
       ch.on("postgres_changes", { event: "*", schema: "public", table: t }, () => { clearTimeout(timer); timer = setTimeout(load, 300); }));
     ch.subscribe();
     return () => { clearTimeout(timer); sb.removeChannel(ch); };
@@ -91,7 +93,7 @@ function Home({ session }: { session: Session }) {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", minHeight: 36, marginBottom: 12 }}><b className="mut">Finanças BCL</b><Tema /></div>
         {tab === "hoje" && <Hoje d={d} reload={load} />}
         {tab === "dividas" && <Dividas d={d} reload={load} />}
-        {tab === "fluxo" && <Fluxo d={d} />}
+        {tab === "fluxo" && <Fluxo d={d} reload={load} />}
         {tab === "historico" && <Historico d={d} />}
         {tab === "orcamento" && <Orcamento d={d} reload={load} />}
       </main>

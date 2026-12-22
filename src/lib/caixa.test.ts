@@ -218,3 +218,10 @@ describe("quanto do orçamento cabe no dinheiro", () => {
     expect(C.planoOrcamento({ ...o, fim: "2027-03", grupos }).map(p => p.fim)).toEqual(f.map(l => l.acumulado));
   });
 });
+
+it("renda variável: conta só no mês em que tem valor, no plano e no fluxo", () => {
+  const o = { mesAtual: "2026-12", contas: [{ id: "c", nome: "C6", saldo_inicial: 0, saldo_desde: "2026-01-01" }], movs: [], comps: [], ps: [], faltaEntrar: 90000, rendaGarantida: (m: string) => 200000 + (m === "2027-02" ? 50000 : 0) };
+  const grupos = [{ id: "m", nome: "Mercado", tipo: "essencial", teto: 10000, fixo: false, poupanca: false }];
+  expect(C.planoOrcamento({ ...o, fim: "2027-03", grupos }).map(p => p.entra)).toEqual([90000, 200000, 250000, 200000]);
+  expect(C.fluxoCaixa({ ...o, inicio: "2026-12", fim: "2027-03", grupos }).map(l => l.entradas)).toEqual([90000, 200000, 250000, 200000]);
+});

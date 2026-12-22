@@ -1,12 +1,13 @@
 "use client";
-import { useRef } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { sb } from "@/lib/sb";
 import * as C from "@/lib/caixa";
-import { type Data, brl, dm, mLabel, nomeGrupo } from "@/lib/ui";
+import { type Data, brl, cents, dm, mLabel, nomeGrupo, toInput, valorRenda } from "@/lib/ui";
 
-type Item = { id: string; nome: string; sub?: string; valor: number; alerta?: boolean };
+type Item = { id: string; nome: string; sub?: string; valor: number; alerta?: boolean; campo?: ReactNode };
 
 /** Próximos meses numa lista; tocando num mês, a projeção dele aberta item por item. */
-export default function CabeNoDinheiro({ d, plano, mes, faltas, onMes }: { d: Data; plano: C.PlanoMes[]; mes: string; faltas: Record<string, number>; onMes: (m: string) => void }) {
+export default function CabeNoDinheiro({ d, plano, mes, faltas, onMes, reload }: { d: Data; plano: C.PlanoMes[]; mes: string; faltas: Record<string, number>; onMes: (m: string) => void; reload: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   if (!plano.length) return null;
   const i = plano.findIndex(x => x.mes === mes), p = plano[i];
@@ -31,14 +32,26 @@ export default function CabeNoDinheiro({ d, plano, mes, faltas, onMes }: { d: Da
       ? <>Falta dinheiro em {vermelhos.length} de {plano.length} meses: <span className="over num">{brl(totalExtra)}</span> no total.</>
       : <>O dinheiro cobre tudo nos {plano.length} meses.</>}</p>
     <p className="mut" style={{ marginTop: 4 }}>Valores em reais, sem os centavos. “Sobra antes” é depois de dívidas, contas fixas e poupança, sem gastar o orçamento do dia a dia. Cada mês supõe que o anterior fechou: ou economizou, ou entrou o extra.</p>
-    <div ref={ref} style={{ scrollMarginTop: 8 }}>{p && <Mes d={d} p={p} faltas={faltas} ant={plano[i - 1]?.mes} prox={plano[i + 1]?.mes} onMes={onMes} />}</div>
+    <div ref={ref} style={{ scrollMarginTop: 8 }}>{p && <Mes d={d} p={p} faltas={faltas} ant={plano[i - 1]?.mes} prox={plano[i + 1]?.mes} onMes={onMes} reload={reload} />}</div>
   </>;
 }
 
-function Mes({ d, p, faltas, ant, prox, onMes }: { d: Data; p: C.PlanoMes; faltas: Record<string, number>; ant?: string; prox?: string; onMes: (m: string) => void }) {
+/** Quanto se espera de uma renda variável neste mês. Salva ao sair do campo; vazio = 0. */
+function Previsto({ nome, valor, onSave }: { nome: string; valor: number; onSave: (v: number) => void }) {
+  return <label style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>R$
+    <input key={valor} type="text" inputMode="decimal" defaultValue={toInput(valor)} aria-label={"Previsto de " + nome} style={{ width: 100, textAlign: "right" }}
+      onFocus={e => e.target.select()} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} onBlur={e => { const v = Math.max(0, cents(e.target.value)); if (v !== valor) onSave(v); }} /></label>;
+}
+
+function Mes({ d, p, faltas, ant, prox, onMes, reload }: { d: Data; p: C.PlanoMes; faltas: Record<string, number>; ant?: string; prox?: string; onMes: (m: string) => void; reload: () => void }) {
+  const [erro, setErro] = useState("");
   const usando = p.disponivel - p.orcamento, extra = Math.max(0, -usando);
   const h = C.diaNoMes, grupo = (id: string) => d.grupos.find(g => g.id === id);
-  const rendas: Item[] = d.rendas.filter(r => r.ativo && r.garantida).map(r => ({ id: r.id, nome: r.nome.split(" (")[0], sub: r.dia ? "cai em " + dm(h(p.mes, r.dia)) : "sem data", valor: p.atual ? faltas[r.id] ?? 0 : Number(r.valor) })).filter(x => x.valor > 0);
+  const rendas: Item[] = d.rendas.filter(r => r.ativo && r.garantida).map(r => ({ id: r.id, nome: r.nome.split(" (")[0], sub: (r.dia ? "cai em " + dm(h(p.mes, r.dia)) : "sem data") + (r.variavel ? " · varia todo mês" : "") + (p.atual && valorRenda(d, r, p.mes) > (faltas[r.id] ?? 0) ? ` · já entrou ${brl(valorRenda(d, r, p.mes) - (faltas[r.id] ?? 0))}` : ""), valor: p.atual ? faltas[r.id] ?? 0 : valorRenda(d, r, p.mes),
+    campo: r.variavel ? <Previsto key={p.mes} nome={r.nome} valor={valorRenda(d, r, p.mes)} onSave={async v => {
+      const { error } = await sb.from("rendas_mes").upsert({ renda_id: r.id, mes: p.mes, valor: v });
+      setErro(error ? "Não salvou: " + error.message : ""); if (!error) reload();
+    }} /> : undefined })).filter(x => x.valor > 0 || x.campo);
   const dividas: Item[] = p.itens.dividas.map(x => {
     const pc = d.ps.find(y => y.id === x.id)!, c = d.comps.find(y => y.id === pc.compromisso_id), n = d.ps.filter(y => y.compromisso_id === pc.compromisso_id).length, atrasada = pc.mes < p.mes;
     return { id: x.id, valor: x.valor, nome: (c?.credor ?? "?") + (c?.descricao ? ` · ${c.descricao}` : ""), alerta: atrasada, sub: [pc.vence ? `vence em ${dm(pc.vence)}` : "sem data", n > 1 ? `parcela ${pc.numero} de ${n}` : "", atrasada ? "atrasada" : ""].filter(Boolean).join(" · ") };
@@ -47,7 +60,7 @@ function Mes({ d, p, faltas, ant, prox, onMes }: { d: Data; p: C.PlanoMes; falta
   const orc: Item[] = p.itens.orcamento.map(x => ({ id: x.id, valor: x.valor, nome: nomeGrupo(d, x.id) }));
   const Bloco = ({ t, itens, total, sinal, cor, vazio }: { t: string; itens: Item[]; total: number; sinal: string; cor?: string; vazio: string }) => <div className="card" style={{ marginTop: 8 }}>
     <div className="row"><b>{t}</b><b className="num" style={{ color: cor }}>{total ? sinal : ""}{brl(total)}</b></div>
-    {itens.length ? itens.map(x => <div className="row" key={x.id} style={{ paddingLeft: 12 }}><span>{x.nome}{x.sub && <><br /><span className={x.alerta ? "over" : "mut"} style={{ fontSize: 13 }}>{x.sub}</span></>}</span><span className="num">{brl(x.valor)}</span></div>)
+    {itens.length ? itens.map(x => <div className="row" key={x.id} style={{ paddingLeft: 12 }}><span>{x.nome}{x.sub && <><br /><span className={x.alerta ? "over" : "mut"} style={{ fontSize: 13 }}>{x.sub}</span></>}</span>{x.campo ?? <span className="num">{brl(x.valor)}</span>}</div>)
       : <p className="mut" style={{ margin: "8px 0 0", paddingLeft: 12 }}>{vazio}</p>}
   </div>;
   return <>
@@ -75,6 +88,7 @@ function Mes({ d, p, faltas, ant, prox, onMes }: { d: Data; p: C.PlanoMes; falta
     <h2>Como {mLabel(p.mes)} foi montado</h2>
     <div className="card"><div className="row"><b>{p.atual ? "Tem em mãos hoje" : "Começa o mês com"}</b><b className="num" style={{ color: p.inicio < 0 ? "var(--bad)" : undefined }}>{brl(p.inicio)}</b></div></div>
     <Bloco t={p.atual ? "Ainda entra" : "Entra"} itens={rendas} total={p.entra} sinal="+" cor="var(--ok)" vazio="Nenhuma renda prevista." />
+    {erro && <p className="msg over">{erro}</p>}
     <Bloco t="Dívidas que vencem" itens={dividas} total={p.dividas} sinal="−" vazio="Nenhuma dívida vence." />
     <Bloco t={p.atual ? "Contas fixas e poupança em aberto" : "Contas fixas e poupança"} itens={fixos} total={p.fixos} sinal="−" vazio="Tudo pago." />
     <Bloco t={p.atual ? "Resta do orçamento" : "Orçamento"} itens={orc} total={p.orcamento} sinal="−" vazio="Sem orçamento." />

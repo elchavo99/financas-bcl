@@ -131,7 +131,7 @@ function Compromisso({ d, c, reload }: { d: Data; c: C.Compromisso; reload: () =
 
 export function Quitacao({ d }: { d: Data }) {
   const cm = curM();
-  const q = C.previsaoQuitacao({ mesAtual: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps, grupos: gruposTeto(d, cm), rendaGarantida: rendaGarantida(d) });
+  const q = C.previsaoQuitacao({ mesAtual: cm, contas: d.contas, movs: d.movs, comps: d.comps, ps: d.ps, grupos: gruposTeto(d, cm), rendaGarantida: m => rendaGarantida(d, m) });
   if (!q.pelasParcelas) return <div className="card" style={{ marginTop: 12 }}><b style={{ color: "var(--ok)" }}>Sem dívidas em aberto.</b></div>;
   return <div className="card" style={{ marginTop: 12 }}>
     <div className="row"><span>Livre das dívidas pagando só as parcelas</span><b>{mLabel(q.pelasParcelas)}</b></div>
