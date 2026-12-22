@@ -66,7 +66,9 @@ function Resumo({ d, reload, grupos, tetoV, gastoV, frac, dia, dim }: { d: Data;
   const t = r.totais;
   const [aberto, setAberto0] = useState<Painel | null>(() => { try { return (localStorage.getItem(PAINEL_KEY) as Painel) || null; } catch { return null; } });
   const setAberto = (p: Painel | null) => { setAberto0(p); try { p ? localStorage.setItem(PAINEL_KEY, p) : localStorage.removeItem(PAINEL_KEY); } catch {} };
-  const semEntrar = t.emMaos - t.aPagar - t.orcamento;
+  // gasto variável sem dinheiro não é dívida: só reduz o que dá pra gastar
+  const agora = t.emMaos - t.aPagar, disponivel = agora + t.aReceber, pode = Math.min(t.orcamento, Math.max(0, disponivel)), semCobertura = t.orcamento - pode;
+  const corPode = disponivel < 0 ? "var(--bad)" : semCobertura > 0 ? "var(--esc)" : "var(--ok)";
   const Tile = ({ k, label, sub, v, cor }: { k: Painel; label: string; sub: string; v: number; cor?: string }) =>
     <button type="button" className={"tile" + (aberto === k ? " on" : "")} aria-expanded={aberto === k} onClick={() => setAberto(aberto === k ? null : k)}>
       <span className="mut">{label}</span>
@@ -80,14 +82,18 @@ function Resumo({ d, reload, grupos, tetoV, gastoV, frac, dia, dim }: { d: Data;
       <Tile k="pagar" label="Dívidas a pagar" sub="dívidas + contas fixas" v={t.aPagar} cor={t.aPagar ? "var(--bad)" : undefined} />
       <Tile k="orcamento" label="Orçamento restante" sub="ainda não é dívida" v={t.orcamento} cor="var(--esc)" />
     </div>
-    <div className="card" style={{ marginTop: 10, borderLeft: `5px solid ${t.sobra < 0 ? "var(--bad)" : "var(--ok)"}` }}>
-      <span className="mut">Se gastar todo o orçamento, no fim de {mLabel(cm)}</span>
-      <b className="num" style={{ display: "block", fontSize: 26, fontWeight: 800, color: t.sobra < 0 ? "var(--bad)" : "var(--ok)" }}>{t.sobra < 0 ? "Falta " + brl(-t.sobra) : "Sobra " + brl(t.sobra)}</b>
-      <span className="mut">{t.sobra < 0
-        ? `O dinheiro não cobre o orçamento: dá pra gastar no máximo ${brl(Math.max(0, t.orcamento + t.sobra))} dos ${brl(t.orcamento)}.`
-        : tetoV && gastoV / tetoV > frac + 0.1 ? `Gastou ${Math.round(gastoV / tetoV * 100)}% do orçamento no dia ${dia} de ${dim}. Segura.`
-        : `Em mãos + a receber − dívidas − orçamento.`}
-        {t.aReceber > 0 && semEntrar < 0 && ` Antes dos ${brl(t.aReceber)} entrarem, falta ${brl(-semEntrar)}.`}</span>
+    <div className="card" style={{ marginTop: 10, borderLeft: `5px solid ${corPode}` }}>
+      <span className="mut">Pode gastar até o fim de {mLabel(cm)}</span>
+      <b className="num" style={{ display: "block", fontSize: 32, fontWeight: 800, lineHeight: 1.2, color: corPode }}>{brl(pode)}</b>
+      <div className="row"><span>Ainda cabe no orçamento<br /><span className="mut" style={{ fontSize: 13 }}>gastou {brl(gastoV)} de {brl(tetoV)}</span></span><b className="num">{brl(t.orcamento)}</b></div>
+      {tetoV > 0 && <div className="bar" style={{ marginTop: 0, marginBottom: 6 }}><i style={{ width: Math.min(100, gastoV / tetoV * 100) + "%", background: gastoV / tetoV > frac + 0.1 ? "var(--esc)" : "var(--ok)" }} /><u style={{ left: frac * 100 + "%" }} /></div>}
+      <div className="row"><span>Dinheiro disponível<br /><span className="mut" style={{ fontSize: 13 }}>em mãos + a receber − dívidas e contas fixas</span></span><b className="num" style={{ color: disponivel < 0 ? "var(--bad)" : undefined }}>{brl(disponivel)}</b></div>
+      <p style={{ margin: "8px 0 0", fontWeight: 600 }}>{disponivel < 0
+        ? `Falta ${brl(-disponivel)} pra pagar dívidas e contas fixas. Não dá pra gastar do orçamento agora.`
+        : semCobertura > 0 ? `${brl(semCobertura)} do orçamento não têm dinheiro. Não é dívida: é só não gastar.`
+        : t.orcamento > 0 ? `O dinheiro cobre o orçamento e ainda sobram ${brl(disponivel - t.orcamento)}.` : "O orçamento do mês acabou."}</p>
+      {t.aReceber > 0 && <p className="mut" style={{ margin: "4px 0 0" }}>{agora > 0 ? `Até entrarem os ${brl(t.aReceber)} que faltam receber, só pode gastar ${brl(Math.min(agora, t.orcamento))}.` : `Até entrarem os ${brl(t.aReceber)} que faltam receber, não dá pra gastar nada.`}</p>}
+      {gastoV > tetoV * (frac + 0.1) && tetoV > 0 && <p className="mut" style={{ margin: "4px 0 0" }}>Gastou {Math.round(gastoV / tetoV * 100)}% do orçamento no dia {dia} de {dim}.</p>}
     </div>
     <Agenda d={d} emMaos={t.emMaos} faltas={Object.fromEntries(r.aReceber.map(x => [x.id, x.falta]))} />
     {!aberto && <p className="mut" style={{ margin: "8px 2px 0" }}>Toque num número pra ver de onde vem.</p>}

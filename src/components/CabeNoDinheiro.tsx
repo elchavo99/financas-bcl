@@ -88,7 +88,7 @@ function Mes({ d, p, faltas, ant, prox, onMes, reload }: { d: Data; p: C.PlanoMe
       <b className="num" style={{ display: "block", fontSize: 32, fontWeight: 800, lineHeight: 1.2, color: p.cortar || p.falta ? "var(--bad)" : "var(--ok)" }}>{brl(p.pode)}</b>
       <span className="mut">{p.atual ? "do que resta do orçamento" : "do orçamento"}: {brl(p.orcamento)}</span>
       {p.orcamento > 0 && <div className="bar"><i style={{ width: p.pode / p.orcamento * 100 + "%", background: p.cortar ? "var(--bad)" : "var(--ok)" }} /></div>}
-      {p.cortar > 0 ? <p style={{ margin: "10px 0 0", fontWeight: 600 }}>Não pode usar {brl(p.cortar)} do orçamento, a não ser que entre dinheiro extra.</p>
+      {p.cortar > 0 ? <p style={{ margin: "10px 0 0", fontWeight: 600 }}>Não pode usar {brl(p.cortar)} do orçamento, a não ser que entre dinheiro extra. Não é dívida: é só não gastar.</p>
         : p.falta === 0 && <p style={{ margin: "10px 0 0", fontWeight: 600 }}>O dinheiro cobre o orçamento todo.</p>}
       {p.falta > 0 && <p className="over" style={{ margin: "6px 0 0" }}>Mesmo sem gastar nada, faltam {brl(p.falta)} pra pagar as dívidas e as contas fixas.</p>}
     </div>

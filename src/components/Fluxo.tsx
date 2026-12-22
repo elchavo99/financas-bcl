@@ -38,9 +38,9 @@ export default function Fluxo({ d, reload }: { d: Data; reload: () => void }) {
 
   return (
     <>
-      <p className="mut" style={{ margin: 0 }}>Dinheiro em mãos no fim de {mLabel(L.mes)}{L.real ? "" : L.atual ? " (previsto)" : " (projeção)"}</p>
+      <p className="mut" style={{ margin: 0 }}>{L.real ? `Dinheiro em mãos no fim de ${mLabel(L.mes)}` : `No fim de ${mLabel(L.mes)}, se gastar todo o orçamento`}</p>
       <h1 className="num" style={{ color: L.acumulado < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(L.acumulado)}</h1>
-      {aperto && <div className="alert">Em {mLabel(aperto.mes)} só dá pra usar {brl(aperto.pode)} dos {brl(aperto.orcamento)} do orçamento. Falta {brl(aperto.cortar + aperto.falta)}: ou economiza, ou consegue de extra{aperto.seguroLimite > 0 ? ", ou usa o seguro (vira dívida)" : ""}.
+      {aperto && <div className="alert">Em {mLabel(aperto.mes)} só dá pra usar {brl(aperto.pode)} dos {brl(aperto.orcamento)} do orçamento. {aperto.falta > 0 ? `Faltam ${brl(aperto.falta)} até pras dívidas e contas fixas.` : `Os outros ${brl(aperto.cortar)} não são dívida, mas não dá pra gastar.`} Ou economiza, ou consegue de extra{aperto.seguroLimite > 0 ? ", ou usa o seguro (vira dívida)" : ""}.
         {L.mes !== aperto.mes && <><br /><button type="button" onClick={() => irPara(aperto.mes)} style={{ font: "inherit", color: "inherit", background: "none", border: 0, padding: "6px 0 0", textDecoration: "underline", cursor: "pointer" }}>Ver o que fazer</button></>}</div>}
       <CabeNoDinheiro d={d} plano={plano} mes={L.mes} faltas={faltas} onMes={irPara} reload={reload} />
 
