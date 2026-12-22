@@ -182,7 +182,7 @@ export interface ItemPlano { id: string; valor: number }
 /**
  * Do mês atual até `fim`, em sequência: dinheiro + renda garantida − dívidas − contas fixas e poupança = o que dá pra gastar,
  * no máximo o orçamento (tetos variáveis, já sem o gasto e as parcelas de compras do mês).
- * O mês seguinte começa com o que sobrou, supondo que só se gastou o que cabia.
+ * O mês seguinte começa com o que sobrou, supondo que o mês fechou: gastou só o que cabia e a falta foi coberta com extra.
  */
 export function planoOrcamento(o: {
   fim: Mes; mesAtual: Mes; contas: Conta[]; movs: Mov[]; comps: Compromisso[]; ps: Parcela[];
@@ -197,7 +197,7 @@ export function planoOrcamento(o: {
     const inicio = caixa, entra = atual ? o.faltaEntrar : o.rendaGarantida, dividas = aPagarNoMes(o.ps, o.movs, mes, o.mesAtual);
     const fixos = soma(abertos.filter(x => x.fixo || x.poupanca)), orcamento = soma(vars);
     const disponivel = inicio + entra - dividas - fixos, pode = Math.min(orcamento, Math.max(0, disponivel)), cortar = orcamento - pode;
-    caixa = disponivel - pode;
+    caixa = Math.max(0, disponivel - pode); // o que faltou já aparece como extra deste mês; não passa pro seguinte
     return { mes, atual, inicio, entra, dividas, fixos, disponivel, orcamento, pode, cortar, falta: Math.max(0, -disponivel), fim: caixa, cortes: sugerirCortes(vars, cortar), itens: {
       dividas: o.ps.filter(x => (atual ? x.mes <= mes : x.mes === mes)).map(x => ({ id: x.id, valor: restanteParcela(x, o.movs) })).filter(x => x.valor > 0),
       fixos: abertos.filter(x => (x.fixo || x.poupanca) && x.resta > 0).map(x => ({ id: x.id, valor: x.resta })), orcamento: vars.map(x => ({ id: x.id, valor: x.resta })) } };

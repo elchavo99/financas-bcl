@@ -206,11 +206,11 @@ describe("quanto do orçamento cabe no dinheiro", () => {
     expect(p).toMatchObject({ orcamento: 260000, pode: 100000, cortar: 160000, falta: 0, fim: 0 });
     expect(p.cortes).toEqual([{ id: "Lazer", de: 100000, para: 0 }, { id: "Mercado", de: 160000, para: 100000 }]);
   });
-  it("dívida e conta fixa saem antes; o que falta passa pro mês seguinte", () => {
+  it("dívida e conta fixa saem antes; o que falta vira extra do mês, sem contar de novo no seguinte", () => {
     const ps: C.Parcela[] = [{ id: "p", compromisso_id: "x", numero: 1, mes: "2027-01", vence: "2027-01-15", valor: 300000 }];
     const r = C.planoOrcamento({ ...base, fim: "2027-02", contas: conta(100000), rendaGarantida: 200000, ps, comps: [{ id: "x", tipo: "pessoa", credor: "x", total: 300000 }], grupos: [g("Mercado", 50000), g("Net", 10000, "essencial", true)] });
     expect(r[1].itens).toEqual({ dividas: [{ id: "p", valor: 300000 }], fixos: [{ id: "Net", valor: 10000 }], orcamento: [{ id: "Mercado", valor: 50000 }] });
-    expect(r.map(p => [p.disponivel, p.pode, p.cortar, p.falta, p.fim])).toEqual([[90000, 50000, 0, 0, 40000], [-70000, 0, 50000, 70000, -70000], [120000, 50000, 0, 0, 70000]]);
+    expect(r.map(p => [p.disponivel, p.pode, p.cortar, p.falta, p.fim])).toEqual([[90000, 50000, 0, 0, 40000], [-70000, 0, 50000, 70000, 0], [190000, 50000, 0, 0, 140000]]);
   });
   it("sem aperto, fecha igual ao fluxo de caixa", () => {
     const grupos = [g("Mercado", 50000)], o = { ...base, contas: conta(500000), rendaGarantida: 200000, faltaEntrar: 200000 };
