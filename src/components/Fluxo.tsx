@@ -40,10 +40,12 @@ export default function Fluxo({ d }: { d: Data }) {
     <>
       <p className="mut" style={{ margin: 0 }}>Dinheiro em mãos no fim de {mLabel(L.mes)}{L.real ? "" : L.atual ? " (previsto)" : " (projeção)"}</p>
       <h1 className="num" style={{ color: L.acumulado < 0 ? "var(--bad)" : "var(--ok)" }}>{brl(L.acumulado)}</h1>
-      <Quitacao d={d} />
       {aperto && <div className="alert">Em {mLabel(aperto.mes)} só dá pra usar {brl(aperto.pode)} dos {brl(aperto.orcamento)} do orçamento. Falta {brl(aperto.cortar + aperto.falta)}: ou economiza, ou consegue de extra.
         {L.mes !== aperto.mes && <><br /><button type="button" onClick={() => irPara(aperto.mes)} style={{ font: "inherit", color: "inherit", background: "none", border: 0, padding: "6px 0 0", textDecoration: "underline", cursor: "pointer" }}>Ver o que fazer</button></>}</div>}
       <CabeNoDinheiro d={d} plano={plano} mes={L.mes} faltas={faltas} onMes={irPara} />
+
+      <h2>Quando as dívidas acabam</h2>
+      <Quitacao d={d} />
 
       <h2>Gráfico</h2>
 

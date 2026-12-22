@@ -11,18 +11,26 @@ export default function CabeNoDinheiro({ d, plano, mes, faltas, onMes }: { d: Da
   if (!plano.length) return null;
   const i = plano.findIndex(x => x.mes === mes), p = plano[i];
   const abrir = (m: string) => { onMes(m); setTimeout(() => ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60); };
+  const rs = (c: number) => { const v = Math.round(c / 100); return (v < 0 ? "−" : "") + Math.abs(v).toLocaleString("pt-BR"); };
+  const soma = (f: (x: C.PlanoMes) => number) => plano.reduce((a, x) => a + f(x), 0);
+  const vermelhos = plano.filter(x => x.disponivel < x.orcamento);
   const totalExtra = plano.reduce((a, x) => a + Math.max(0, x.orcamento - x.disponivel), 0);
   return <>
     <h2>Projeção: {mLabel(plano[0].mes)} a {mLabel(plano[plano.length - 1].mes)}</h2>
     <p className="mut" style={{ margin: "0 0 8px" }}>Toque num mês pra ver como ele foi montado.</p>
     <div className="scroll card" style={{ padding: 0 }}><table className="plano">
-      <thead><tr><th>Mês</th><th>Sobra sem usar o orçamento</th><th>Fica se usar o orçamento</th><th>Extra pra conseguir</th></tr></thead>
-      <tbody>{plano.map(x => { const u = x.disponivel - x.orcamento; return <tr key={x.mes} style={{ fontWeight: x.mes === mes ? 800 : undefined }}>
-        <td><button type="button" className="lnk" onClick={() => abrir(x.mes)}>{mLabel(x.mes)} ›</button></td>
-        <td className={x.disponivel < 0 ? "over" : ""} onClick={() => abrir(x.mes)}>{brl(x.disponivel)}</td><td className={u < 0 ? "over" : ""} onClick={() => abrir(x.mes)}>{brl(u)}</td><td onClick={() => abrir(x.mes)}>{u < 0 ? brl(-u) : "—"}</td></tr>; })}
-        <tr><td><b>Total</b></td><td /><td /><td><b>{totalExtra ? brl(totalExtra) : "—"}</b></td></tr></tbody>
+      <thead><tr><th>Mês</th><th>Tinha</th><th>Receitas</th><th>Dívidas</th><th>Contas fixas</th><th>Sobra antes</th><th><span className="lg">Orçamento</span><span className="sm">Orçam.</span></th><th>Sobra ou falta</th></tr></thead>
+      <tbody>{plano.map(x => { const u = x.disponivel - x.orcamento; return <tr key={x.mes} className={x.mes === mes ? "on" : ""} onClick={() => abrir(x.mes)}>
+        <td><button type="button" className="lnk" aria-label={"Abrir " + mLabel(x.mes)}>{mLabel(x.mes)}</button></td>
+        <td>{rs(x.inicio)}</td><td style={{ color: "var(--ok)" }}>{rs(x.entra)}</td><td>{x.dividas ? rs(-x.dividas) : "—"}</td><td>{rs(-x.fixos)}</td>
+        <td className={"meio" + (x.disponivel < 0 ? " over" : "")}>{rs(x.disponivel)}</td><td>{rs(-x.orcamento)}</td>
+        <td className="fim" style={{ color: u < 0 ? "var(--bad)" : "var(--ok)" }}>{rs(u)}</td></tr>; })}
+        <tr className="tot"><td>Total</td><td /><td>{rs(soma(x => x.entra))}</td><td>{rs(-soma(x => x.dividas))}</td><td>{rs(-soma(x => x.fixos))}</td><td /><td>{rs(-soma(x => x.orcamento))}</td><td /></tr></tbody>
     </table></div>
-    <p className="mut">Cada mês supõe que os anteriores fecharam: ou economizou, ou entrou o extra. Orçamento aqui são os gastos do dia a dia; dívidas, contas fixas e poupança já saíram antes.</p>
+    <p style={{ margin: "10px 2px 0", fontWeight: 600 }}>{totalExtra
+      ? <>Falta dinheiro em {vermelhos.length} de {plano.length} meses: <span className="over num">{brl(totalExtra)}</span> no total.</>
+      : <>O dinheiro cobre tudo nos {plano.length} meses.</>}</p>
+    <p className="mut" style={{ marginTop: 4 }}>Valores em reais, sem os centavos. “Sobra antes” é depois de dívidas, contas fixas e poupança, sem gastar o orçamento do dia a dia. Cada mês supõe que o anterior fechou: ou economizou, ou entrou o extra.</p>
     <div ref={ref} style={{ scrollMarginTop: 8 }}>{p && <Mes d={d} p={p} faltas={faltas} ant={plano[i - 1]?.mes} prox={plano[i + 1]?.mes} onMes={onMes} />}</div>
   </>;
 }
